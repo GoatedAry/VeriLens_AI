@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+playwright-report/
+test-results/
+
+# Local data, models, secrets
+.env
+.env.local
+.env.*.local
+.pgdata/
+.verilens_storage/
+.chroma_data/
+*.sqlite
+*.db
+.tmp_*
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

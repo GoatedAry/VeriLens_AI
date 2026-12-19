@@ -1,0 +1,224 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: verilens
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-verilens-local-dev-pw}
+      POSTGRES_DB: verilens
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U verilens -d verilens"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - verilens_internal
+
+  chroma:
+    image: chromadb/chroma:1.5.9
+    volumes:
+      - chroma_data:/data
+    networks:
+      - verilens_internal
+
+  migrate:
+    build:
+      context: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - verilens_internal
+    restart: "no"
+
+  mcp-web:
+    build:
+      context: ./backend
+    command: ["python", "-m", "mcp_servers.web_research.server", "--host", "0.0.0.0", "--port", "8101"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - verilens_internal
+
+  mcp-factcheck:
+    build:
+      context: ./backend
+    command: ["python", "-m", "mcp_servers.fact_check.server", "--host", "0.0.0.0", "--port", "8102"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - verilens_internal
+
+  mcp-knowledge:
+    build:
+      context: ./backend
+    command: ["python", "-m", "mcp_servers.knowledge.server", "--host", "0.0.0.0", "--port", "8103"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      CHROMA_MODE: http
+      CHROMA_ENDPOINT: http://chroma:8000
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      chroma:
+        condition: service_started
+    networks:
+      - verilens_internal
+
+  mcp-image:
+    build:
+      context: ./backend
+    command: ["python", "-m", "mcp_servers.image_forensics.server", "--host", "0.0.0.0", "--port", "8104"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      LOCAL_STORAGE_DIR: /data/storage
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    volumes:
+      - upload_data:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - verilens_internal
+
+  mcp-investigations:
+    build:
+      context: ./backend
+    command: ["python", "-m", "mcp_servers.investigations.server", "--host", "0.0.0.0", "--port", "8105"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - verilens_internal
+
+  api:
+    build:
+      context: ./backend
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      LOCAL_STORAGE_DIR: /data/storage
+      CHROMA_MODE: http
+      CHROMA_ENDPOINT: http://chroma:8000
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    volumes:
+      - upload_data:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - verilens_internal
+
+  worker:
+    build:
+      context: ./backend
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      APP_MODE: ${APP_MODE:-demo}
+      DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      LOCAL_STORAGE_DIR: /data/storage
+      CHROMA_MODE: http
+      CHROMA_ENDPOINT: http://chroma:8000
+      MCP_WEB_ENDPOINT: http://mcp-web:8101/mcp
+      MCP_FACTCHECK_ENDPOINT: http://mcp-factcheck:8102/mcp
+      MCP_KNOWLEDGE_ENDPOINT: http://mcp-knowledge:8103/mcp
+      MCP_IMAGE_ENDPOINT: http://mcp-image:8104/mcp
+      MCP_MANAGEMENT_ENDPOINT: http://mcp-investigations:8105/mcp
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    volumes:
+      - upload_data:/data/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mcp-web:
+        condition: service_started
+      mcp-factcheck:
+        condition: service_started
+      mcp-knowledge:
+        condition: service_started
+      mcp-image:
+        condition: service_started
+      mcp-investigations:
+        condition: service_started
+    networks:
+      - verilens_internal
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - verilens_internal
+
+volumes:
+  pg_data:
+  chroma_data:
+  upload_data:
+
+networks:
+  verilens_internal:
+    driver: bridge

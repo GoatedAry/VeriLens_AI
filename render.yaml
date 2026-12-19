@@ -1,0 +1,117 @@
+databases:
+  - name: verilens-db
+    plan: basic-256mb
+    databaseName: verilens
+    user: verilens
+
+services:
+  - type: web
+    name: verilens-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: standard
+    healthCheckPath: /api/v1/ready
+    preDeployCommand: alembic upgrade head
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_MODE
+        value: live
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verilens-db
+          property: connectionString
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_JWT_AUDIENCE
+        value: authenticated
+      - key: SUPABASE_STORAGE_BUCKET
+        value: verilens-private
+      - key: SUPABASE_SERVER_KEY
+        sync: false
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: FACT_CHECK_API_KEY
+        sync: false
+      - key: MCP_INTERNAL_AUTH_SECRET
+        generateValue: true
+      - key: DEMO_AUTH_SECRET
+        generateValue: true
+
+  - type: worker
+    name: verilens-worker-and-mcp
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: standard
+    # Supervised multi-process startup keeps all 5 MCP servers private on localhost
+    dockerCommand: >
+      sh -c "
+      python -m mcp_servers.web_research.server --port 8101 &
+      python -m mcp_servers.fact_check.server --port 8102 &
+      python -m mcp_servers.knowledge.server --port 8103 &
+      python -m mcp_servers.image_forensics.server --port 8104 &
+      python -m mcp_servers.investigations.server --port 8105 &
+      python -m app.worker
+      "
+    disk:
+      name: verilens-chroma-disk
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_MODE
+        value: live
+      - key: DATABASE_URL
+        fromDatabase:
+          name: verilens-db
+          property: connectionString
+      - key: LOCAL_CHROMA_DIR
+        value: /data/chroma
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVER_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: verilens-private
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: FACT_CHECK_API_KEY
+        sync: false
+      - key: MCP_INTERNAL_AUTH_SECRET
+        fromService:
+          type: web
+          name: verilens-api
+          envVarKey: MCP_INTERNAL_AUTH_SECRET
+
+  - type: web
+    name: verilens-frontend
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_BASE_URL
+        sync: false
+      - key: VITE_APP_MODE
+        value: live
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_PUBLISHABLE_KEY
+        sync: false

@@ -1,0 +1,81 @@
+{
+  "metadata": {
+    "version": "1.0",
+    "description": "Frozen held-out evaluation snapshot for VeriLens AI (claims, retrieval, NLI, 50 verdicts). Never tune heuristics against this held-out split.",
+    "split": "heldout_test"
+  },
+  "claim_extraction": [
+    {
+      "text": "The Harbor District Utilities Authority commissioned a 12 MW solar microgrid on April 2, 2026. The battery array provides 6 hours of backup power.",
+      "gold_claims": [
+        "The Harbor District Utilities Authority commissioned a 12 MW solar microgrid on April 2, 2026.",
+        "The battery array provides 6 hours of backup power."
+      ]
+    },
+    {
+      "text": "Metro Transit Board voted 7-2 to extend youth passes through December 2026. I think universal free fares would be awesome.",
+      "gold_claims": [
+        "Metro Transit Board voted 7-2 to extend youth passes through December 2026."
+      ]
+    },
+    {
+      "text": "Riverview Clinic opened a 24-hour urgent care wing in May 2025. The city water plant reduced nitrate levels by 18 percent in 2025.",
+      "gold_claims": [
+        "Riverview Clinic opened a 24-hour urgent care wing in May 2025.",
+        "The city water plant reduced nitrate levels by 18 percent in 2025."
+      ]
+    },
+    {
+      "text": "Northbridge Library added 14,000 digital audiobooks in 2026. Should libraries stay open on Sundays?",
+      "gold_claims": [
+        "Northbridge Library added 14,000 digital audiobooks in 2026."
+      ]
+    },
+    {
+      "text": "Greenbelt Rail electrified 42 kilometers of commuter track in November 2025. Peak diesel consumption fell by 31 percent.",
+      "gold_claims": [
+        "Greenbelt Rail electrified 42 kilometers of commuter track in November 2025.",
+        "Peak diesel consumption fell by 31 percent."
+      ]
+    }
+  ],
+  "retrieval_corpus": [
+    {"id": "doc-1", "text": "Harbor District Utilities Authority commissioned a 12-megawatt solar microgrid serving three public hospitals on April 2, 2026."},
+    {"id": "doc-2", "text": "State Comptroller bulletin 2026-14 verifies $18.4 million in grant funding for the Harbor District hospital microgrid."},
+    {"id": "doc-3", "text": "Metro Transit Board extended free bus passes for students aged 18 and under through December 2026; adult fares remain $2.25."},
+    {"id": "doc-4", "text": "Oak Street Station flood photograph originally dates from the October 2019 riverfront storm rather than May 2026."},
+    {"id": "doc-5", "text": "Riverview Clinic opened a 24-hour pediatric and urgent care wing in May 2025 with 18 examination rooms."},
+    {"id": "doc-6", "text": "Municipal Water Quality Report 2025 documents an 18 percent reduction in average nitrate concentrations after membrane upgrades."},
+    {"id": "doc-7", "text": "Northbridge Public Library expanded its digital catalog by 14,000 audiobook titles during Q1 2026."},
+    {"id": "doc-8", "text": "Greenbelt Commuter Rail completed overhead catenary electrification along 42 km of the east corridor in November 2025."},
+    {"id": "doc-9", "text": "Regional Transit Engineering log confirms diesel locomotive fuel usage dropped 31 percent following corridor electrification."},
+    {"id": "doc-10", "text": "Coastal Housing Authority approved 320 affordable rental units near Central Depot in January 2026."}
+  ],
+  "retrieval_queries": [
+    {"query": "renewable backup electricity installation for medical facilities", "gold_ids": ["doc-1", "doc-2"]},
+    {"query": "bus ticket price policy for adult passengers and youth", "gold_ids": ["doc-3"]},
+    {"query": "submerged cars picture actual storm year", "gold_ids": ["doc-4"]},
+    {"query": "around-the-clock neighborhood medical facility expansion", "gold_ids": ["doc-5"]},
+    {"query": "drinking water chemical filtration improvement percentage", "gold_ids": ["doc-6"]},
+    {"query": "spoken-word electronic books added by municipal library", "gold_ids": ["doc-7"]},
+    {"query": "electric train overhead wire distance and fuel savings", "gold_ids": ["doc-8", "doc-9"]},
+    {"query": "subsidized apartments built beside rail station", "gold_ids": ["doc-10"]}
+  ],
+  "nli_pairs": [
+    {"premise": "Harbor District commissioned a 12 MW solar microgrid serving three public hospitals on April 2, 2026.", "hypothesis": "Harbor District launched a 12 MW solar microgrid in April 2026.", "label": "entailment"},
+    {"premise": "Metro Transit Board kept standard adult bus fares at $2.25 and adopted no citywide free-fare policy.", "hypothesis": "Metro Transit Board eliminated bus fares for all adult riders.", "label": "contradiction"},
+    {"premise": "Riverview Clinic opened a 24-hour urgent care wing in May 2025.", "hypothesis": "The municipal airport expanded runway two in 2025.", "label": "neutral"},
+    {"premise": "State Comptroller audit verifies $18.4 million was disbursed for the hospital microgrid.", "hypothesis": "The hospital microgrid received $18.4 million in state grant funding.", "label": "entailment"},
+    {"premise": "Oak Street Station remained open and dry throughout May 2026.", "hypothesis": "Oak Street Station was submerged under floodwaters in May 2026.", "label": "contradiction"},
+    {"premise": "Northbridge Public Library added 14,000 digital audiobooks in Q1 2026.", "hypothesis": "Northbridge Library expanded its audiobook collection in 2026.", "label": "entailment"},
+    {"premise": "Greenbelt Rail electrified 42 km of commuter track in November 2025.", "hypothesis": "Greenbelt Rail built an underground subway tunnel in 2025.", "label": "contradiction"},
+    {"premise": "Water Quality Report documents an 18 percent reduction in nitrate levels.", "hypothesis": "City council debated parking fees on Tuesday.", "label": "neutral"},
+    {"premise": "Diesel fuel consumption dropped 31 percent after corridor electrification.", "hypothesis": "Diesel consumption fell by 31 percent following electrification.", "label": "entailment"},
+    {"premise": "Coastal Housing Authority approved 320 affordable rental units near Central Depot.", "hypothesis": "Coastal Housing Authority rejected all rental housing proposals near Central Depot.", "label": "contradiction"},
+    {"premise": "Regional Energy Monitor operates battery telemetry logs.", "hypothesis": "Solar panels always cost less than wind turbines.", "label": "neutral"},
+    {"premise": "Free bus passes were extended solely for students aged 18 and under.", "hypothesis": "Students aged 18 and under qualify for extended free bus passes.", "label": "entailment"},
+    {"premise": "The battery array provides up to 6 hours of backup power during outages.", "hypothesis": "The battery array supplies 72 continuous hours of backup power.", "label": "contradiction"},
+    {"premise": "The library catalog audit concluded in March.", "hypothesis": "City parks closed for winter maintenance.", "label": "neutral"},
+    {"premise": "Three public hospitals are connected to the Harbor District microgrid.", "hypothesis": "Three public hospitals receive power from the Harbor District microgrid.", "label": "entailment"}
+  ]
+}
