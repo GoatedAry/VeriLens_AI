@@ -42,6 +42,10 @@ def embed_passages(texts: list[str], settings: Settings) -> tuple[list[list[floa
         return [], f"{settings.embedding_model}@empty"
 
     if os.environ.get("VERILENS_OFFLINE_HASH_EMBEDDINGS") == "1":
+        if settings.app_mode == "live" or settings.app_env == "production":
+            raise EmbeddingModelUnavailableError(
+                "Offline hash embeddings fallback is forbidden in live or production mode."
+            )
         # Explicit offline test harness flag only; never enabled silently in live mode.
         from mcp_servers.knowledge.server import _deterministic_embed
 

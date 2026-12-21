@@ -33,19 +33,28 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.lock
+      - name: Cache Hugging Face and EasyOCR models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.EasyOCR
+          key: ml-models-${{ runner.os }}-v1
       - name: Lint and typecheck backend
         working-directory: backend
         run: |
           ruff check .
           mypy app mcp_servers
+      - name: Warm required ML models
+        working-directory: backend
+        run: |
+          python -c "from app.config import Settings; from app.ai.ml.embeddings import embed_passages; from app.ai.ml.nli import score_nli_pairs; s = Settings(app_env='test', app_mode='demo'); embed_passages(['warmup'], s); score_nli_pairs([('a', 'b')], s)"
       - name: Run migrations and backend test suite
         working-directory: backend
         env:
           APP_ENV: test
           APP_MODE: demo
           DATABASE_URL: postgresql://verilens:ci-test-password@127.0.0.1:5432/verilens_test
-          VERILENS_OFFLINE_HASH_EMBEDDINGS: "1"
-          VERILENS_OFFLINE_LEXICAL_NLI: "1"
         run: |
           alembic upgrade head
           pytest -q tests

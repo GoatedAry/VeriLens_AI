@@ -88,6 +88,10 @@ def score_nli_pairs(
         return []
 
     if os.environ.get("VERILENS_OFFLINE_LEXICAL_NLI") == "1":
+        if settings.app_mode == "live" or settings.app_env == "production":
+            raise NliModelUnavailableError(
+                "Offline lexical NLI fallback is forbidden in live or production mode."
+            )
         return [_offline_lexical_nli(p, h) for p, h in pairs]
 
     device = "cuda" if torch.cuda.is_available() else "cpu"

@@ -144,11 +144,33 @@ async def index_evidence(
             db.flush()
 
         vectors, emb_rev = _embed_texts(chunks, settings)
+        emb_dim = len(vectors[0]) if vectors else 0
         chroma = _get_chroma_client(settings)
+        col_name = _collection_name(scope.investigation_id)
         collection = chroma.get_or_create_collection(
-            name=_collection_name(scope.investigation_id),
-            metadata={"hnsw:space": "cosine", "index_revision": emb_rev},
+            name=col_name,
+            metadata={
+                "hnsw:space": "cosine",
+                "index_revision": emb_rev,
+                "embedding_dim": emb_dim,
+            },
         )
+        col_meta = collection.metadata or {}
+        existing_rev = col_meta.get("index_revision")
+        existing_dim = col_meta.get("embedding_dim")
+        if collection.count() > 0 and (
+            (existing_rev and existing_rev != emb_rev)
+            or (existing_dim is not None and int(existing_dim) != emb_dim)
+        ):
+            return error_result(
+                code="index_revision_mismatch",
+                message=(
+                    f"Existing collection uses index_revision='{existing_rev}' "
+                    f"(dim={existing_dim}), incompatible with '{emb_rev}' (dim={emb_dim})."
+                ),
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
 
         ids: list[str] = []
         metadatas: list[dict[str, Any]] = []
@@ -250,6 +272,22 @@ async def search_evidence(query: str, k: int = 5) -> dict[str, Any]:
         )
 
     q_vecs, emb_rev = _embed_texts([query.strip()], settings)
+    q_dim = len(q_vecs[0]) if q_vecs else 0
+    col_meta = collection.metadata or {}
+    existing_rev = col_meta.get("index_revision")
+    existing_dim = col_meta.get("embedding_dim")
+    if (existing_rev and existing_rev != emb_rev) or (
+        existing_dim is not None and int(existing_dim) != q_dim
+    ):
+        return error_result(
+            code="index_revision_mismatch",
+            message=(
+                f"Vector index revision mismatch: indexed='{existing_rev}' (dim={existing_dim}), "
+                f"query='{emb_rev}' (dim={q_dim}). Rebuild derived index before querying."
+            ),
+            trace_id=scope.trace_id,
+            started_at=started,
+        )
     where_filter = cast(
         Any,
         {

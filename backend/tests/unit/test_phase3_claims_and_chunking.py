@@ -83,3 +83,24 @@ async def test_claim_extraction_and_live_mode_fail_closed() -> None:
     )
     with pytest.raises(LlmUnavailableError):
         await extract_claims(input_text="Test claim.", settings=live_settings)
+
+
+def test_explicit_offline_embedding_fallback_and_live_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ai.ml.embeddings import EmbeddingModelUnavailableError, embed_passages
+
+    monkeypatch.setenv("VERILENS_OFFLINE_HASH_EMBEDDINGS", "1")
+    demo_settings = Settings(app_env="test", app_mode="demo")
+    vecs, rev = embed_passages(["Transit board extended youth passes."], demo_settings)
+    assert rev == "offline-hash-64"
+    assert len(vecs) == 1
+    assert len(vecs[0]) == 64
+
+    live_settings = Settings(
+        app_env="test",
+        app_mode="live",
+        supabase_jwt_secret="live-hmac-secret-key-at-least-32-bytes-long",
+    )
+    with pytest.raises(EmbeddingModelUnavailableError):
+        embed_passages(["Transit board extended youth passes."], live_settings)

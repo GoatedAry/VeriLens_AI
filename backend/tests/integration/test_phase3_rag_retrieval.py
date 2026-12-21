@@ -135,6 +135,22 @@ async def test_sentence_transformer_rag_retrieval_and_isolation(
     assert len(docs_a) >= 1
     assert "12-megawatt solar microgrid" in docs_a[0].page_content
 
+    # Dimension / index revision mismatch must be explicitly rejected
+    import os
+
+    os.environ["VERILENS_OFFLINE_HASH_EMBEDDINGS"] = "1"
+    try:
+        mismatch_res = await toolkit_a.call_tool(
+            "knowledge",
+            "search_evidence",
+            {"query": "solar microgrid", "k": 3},
+        )
+        assert mismatch_res.status == ToolStatus.ERROR
+        assert mismatch_res.error is not None
+        assert mismatch_res.error.code == "index_revision_mismatch"
+    finally:
+        os.environ.pop("VERILENS_OFFLINE_HASH_EMBEDDINGS", None)
+
     # Cross-tenant retriever for User B must return zero records from User A's index
     ctx_b = McpExecutionContext(
         actor_id="rag-user-b",

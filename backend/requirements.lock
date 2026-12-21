@@ -486,6 +486,8 @@ pypika==0.51.1
     # via chromadb
 pyproject-hooks==1.3.3
     # via build
+pysocks==1.7.1
+    # via verilens-backend (backend/pyproject.toml)
 pytest==9.2.0
     # via
     #   verilens-backend (backend/pyproject.toml)
