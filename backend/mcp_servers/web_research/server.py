@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -77,6 +78,36 @@ def _extract_html_article(html: str, final_url: str) -> dict[str, Any]:
         "canonical_url": canonical_url,
         "author": author,
         "published_at": published_at,
+        "retrieved_at": datetime.now(UTC).isoformat(),
+        "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "fetch_status": "ok" if text else "empty",
+    }
+
+
+def _extract_pdf_article(raw_bytes: bytes, final_url: str) -> dict[str, Any]:
+    """Extract clean text and metadata from a bounded PDF payload."""
+    text_parts: list[str] = []
+    title = final_url
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        if reader.metadata and reader.metadata.title:
+            title = str(reader.metadata.title).strip() or final_url
+        for page in reader.pages[:40]:
+            extracted = (page.extract_text() or "").strip()
+            if extracted:
+                text_parts.append(extracted)
+    except Exception:
+        text_parts = []
+
+    text = "\n\n".join(text_parts).strip()[:50000]
+    return {
+        "title": title,
+        "text": text,
+        "canonical_url": final_url,
+        "author": None,
+        "published_at": None,
         "retrieved_at": datetime.now(UTC).isoformat(),
         "content_hash": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "fetch_status": "ok" if text else "empty",
@@ -276,7 +307,11 @@ async def fetch_article(url: str) -> dict[str, Any]:
         fetched = None
 
     if fetched is not None:
-        article_data = _extract_html_article(fetched.text, fetched.final_url)
+        article_data = (
+            _extract_pdf_article(fetched.raw_bytes, fetched.final_url)
+            if fetched.content_type == "application/pdf"
+            else _extract_html_article(fetched.text, fetched.final_url)
+        )
         if article_data["text"]:
             warnings = ["Response body truncated at 2 MB limit."] if fetched.truncated else []
             return ok_result(

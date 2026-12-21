@@ -11,9 +11,10 @@ import pytest
 import torch
 from PIL import Image
 
+from app.ai.graph.nodes.analysis import _demo_analyze_claim
 from app.ai.ml import images as ml_images
 from app.config import Settings
-from app.services.url_safety import UnsafeUrlError
+from app.services.url_safety import UnsafeUrlError, safe_fetch_public_url
 from mcp_servers.common.auth import McpScope
 from mcp_servers.image_forensics import server as image_server
 from mcp_servers.web_research import server as web_server
@@ -176,3 +177,72 @@ async def test_classify_and_detect_synthetic_image_enabled(
     assert res["data"]["label"] == "synthetic"
     assert res["data"]["score"] > 0.8
     assert res["data"]["model_revision"] == "umm-maybe/AI-image-detector@test"
+
+
+def test_nli_absence_passage_abstains_instead_of_contradicting() -> None:
+    import json
+
+    out = _demo_analyze_claim(
+        {
+            "claim_id": "c-1",
+            "claim_text": "City Hall installed quantum traffic lights on Elm Street.",
+            "evidence_json": json.dumps(
+                [
+                    {
+                        "evidence_id": "ev-1",
+                        "passage": (
+                            "Retrieved municipal traffic budgets make no mention of "
+                            "quantum traffic signals."
+                        ),
+                        "nli_label": "contradiction",
+                        "retrieval_score": 0.85,
+                    }
+                ]
+            ),
+        }
+    )
+    assert out.candidate_label == "insufficient_evidence"
+    assert out.assessments[0].stance == "neutral"
+
+
+def test_extract_pdf_article_from_reportlab_bytes() -> None:
+    from reportlab.pdfgen import canvas
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.setTitle("Municipal Transit Report")
+    c.drawString(72, 720, "Standard adult bus fares remain $2.25.")
+    c.save()
+
+    extracted = web_server._extract_pdf_article(buf.getvalue(), "https://example.org/report.pdf")
+    assert extracted["fetch_status"] == "ok"
+    assert extracted["title"] == "Municipal Transit Report"
+    assert "Standard adult bus fares remain $2.25." in extracted["text"]
+
+
+@pytest.mark.asyncio
+async def test_safe_fetch_public_url_allows_pdf(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    import httpx
+    import respx
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
+    with respx.mock(assert_all_called=True) as router:
+        router.get("https://public.example/report.pdf").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"Content-Type": "application/pdf"},
+                content=b"%PDF-1.4\n%fake-pdf",
+            )
+        )
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            res = await safe_fetch_public_url("https://public.example/report.pdf", client=client)
+            assert res.content_type == "application/pdf"
+            assert res.raw_bytes.startswith(b"%PDF-1.4")

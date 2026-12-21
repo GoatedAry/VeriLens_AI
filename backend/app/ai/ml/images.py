@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+import json
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import imagehash
@@ -101,15 +103,40 @@ def _is_synthetic_label(raw_label: str) -> bool:
     )
 
 
+_CALIBRATION_PATH = Path(__file__).with_name("image_classifier_calibration.json")
+
+
+@lru_cache(maxsize=1)
+def _load_calibration_profile() -> dict[str, Any]:
+    """Load baseline temperature/threshold calibration profile if present."""
+    if _CALIBRATION_PATH.exists():
+        try:
+            data = json.loads(_CALIBRATION_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {"temperature": 1.0, "threshold": 0.5, "calibration_method": "uncalibrated_default"}
+
+
 def classify_synthetic_image(
     raw_bytes: bytes,
     settings: Settings,
     *,
-    temperature: float = 1.0,
+    temperature: float | None = None,
 ) -> dict[str, Any]:
     """Run calibrated synthetic-vs-real classification on validated image bytes."""
     if not settings.image_classifier_model:
         raise ImageClassifierUnavailableError("IMAGE_CLASSIFIER_MODEL is not configured.")
+
+    cal = _load_calibration_profile()
+    cal_matches_model = cal.get("model") == settings.image_classifier_model
+    eff_temp = float(
+        temperature
+        if temperature is not None
+        else (cal.get("temperature", 1.0) if cal_matches_model else 1.0)
+    )
+    eff_threshold = float(cal.get("threshold", 0.5) if cal_matches_model else 0.5)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
@@ -121,7 +148,7 @@ def classify_synthetic_image(
             inputs = processor(images=rgb, return_tensors="pt")
         inputs = {k: v.to(device) for k, v in inputs.items()}
         with torch.no_grad():
-            logits = model(**inputs).logits / max(temperature, 1e-3)
+            logits = model(**inputs).logits / max(eff_temp, 1e-3)
             probs = torch.softmax(logits, dim=-1).cpu()[0].tolist()
     except ImageClassifierUnavailableError:
         raise
@@ -145,11 +172,13 @@ def classify_synthetic_image(
         # Fallback if labels are generic (e.g., LABEL_0 / LABEL_1): treat index 1 as positive class
         synthetic_score = round(float(probs[1]) if len(probs) > 1 else float(probs[0]), 4)
 
-    predicted_label = "synthetic" if synthetic_score >= 0.5 else "authentic"
+    predicted_label = "synthetic" if synthetic_score >= eff_threshold else "authentic"
     return {
         "score": synthetic_score,
         "label": predicted_label,
         "probabilities": prob_by_label,
         "model_revision": revision,
-        "temperature": temperature,
+        "temperature": eff_temp,
+        "threshold": eff_threshold,
+        "calibrated": cal_matches_model,
     }

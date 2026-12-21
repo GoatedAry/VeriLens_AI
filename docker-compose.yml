@@ -86,7 +86,10 @@ services:
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
       CHROMA_MODE: http
       CHROMA_ENDPOINT: http://chroma:8000
+      HF_HOME: /data/hf_cache
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
+    volumes:
+      - ml_cache:/data/hf_cache
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -107,9 +110,13 @@ services:
       APP_MODE: ${APP_MODE:-demo}
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
       LOCAL_STORAGE_DIR: /data/storage
+      HF_HOME: /data/hf_cache
+      EASYOCR_MODULE_PATH: /data/easyocr
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     volumes:
       - upload_data:/data/storage
+      - ml_cache:/data/hf_cache
+      - easyocr_cache:/data/easyocr
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -184,9 +191,11 @@ services:
       MCP_KNOWLEDGE_ENDPOINT: http://mcp-knowledge:8103/mcp
       MCP_IMAGE_ENDPOINT: http://mcp-image:8104/mcp
       MCP_MANAGEMENT_ENDPOINT: http://mcp-investigations:8105/mcp
+      HF_HOME: /data/hf_cache
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     volumes:
       - upload_data:/data/storage
+      - ml_cache:/data/hf_cache
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -218,6 +227,8 @@ volumes:
   pg_data:
   chroma_data:
   upload_data:
+  ml_cache:
+  easyocr_cache:
 
 networks:
   verilens_internal:

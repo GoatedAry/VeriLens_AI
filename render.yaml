@@ -76,6 +76,10 @@ services:
           property: connectionString
       - key: LOCAL_CHROMA_DIR
         value: /data/chroma
+      - key: HF_HOME
+        value: /data/hf_cache
+      - key: EASYOCR_MODULE_PATH
+        value: /data/easyocr
       - key: STORAGE_BACKEND
         value: supabase
       - key: SUPABASE_URL

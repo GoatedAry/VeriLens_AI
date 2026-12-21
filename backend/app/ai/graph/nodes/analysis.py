@@ -50,6 +50,22 @@ def _has_misleading_context_signal(
     )
 
 
+_ABSENCE_PATTERNS = (
+    re.compile(r"\b(?:make|makes|contain|contains)\s+no\s+mention\b"),
+    re.compile(r"\bno\s+mention\s+of\b"),
+    re.compile(r"\bdo(?:es)?\s+not\s+(?:specify|mention|cover|include)\b"),
+    re.compile(r"\bno\s+\w+(?:\s+\w+){0,3}\s+mentions?\b"),
+    re.compile(r"\bwith\s+no\s+\w+(?:\s+\w+){0,2}\s+record\b"),
+    re.compile(r"\b(?:cover|covers|document|documents|list|lists|measure|measures)\b.*\bonly\b"),
+)
+
+
+def _is_absence_of_evidence_passage(passage: str) -> bool:
+    """Return True when a passage reports absence/scope-limitation rather than refutation."""
+    p_low = " ".join(passage.lower().split())
+    return any(pat.search(p_low) for pat in _ABSENCE_PATTERNS)
+
+
 def _demo_analyze_claim(inputs: dict[str, Any]) -> ClaimAnalysisOutput:
     """Deterministic grounded analyzer for demo mode without live LLM key."""
     claim_id = str(inputs["claim_id"])
@@ -66,6 +82,8 @@ def _demo_analyze_claim(inputs: dict[str, Any]) -> ClaimAnalysisOutput:
         ev_id = str(ev["evidence_id"])
         passage = str(ev["passage"])
         nli_label = str(ev.get("nli_label") or "neutral")
+        if nli_label == "contradiction" and _is_absence_of_evidence_passage(passage):
+            nli_label = "neutral"
         relevance = float(ev.get("retrieval_score") or 0.0)
 
         if _has_misleading_context_signal(
@@ -214,10 +232,15 @@ async def analysis_node(
         annotated_ev: list[dict[str, Any]] = []
         nli_rows: list[dict[str, Any]] = []
         for ev, pred in zip(top_ev, preds, strict=True):
+            effective_label = pred.label
+            if effective_label == "contradiction" and _is_absence_of_evidence_passage(
+                str(ev["passage"])
+            ):
+                effective_label = "neutral"
             nli_rows.append(
                 {
                     "evidence_id": ev["evidence_id"],
-                    "label": pred.label,
+                    "label": effective_label,
                     "probabilities": pred.probabilities,
                     "model_revision": pred.model_revision,
                     "truncated": pred.truncated,
@@ -231,7 +254,7 @@ async def analysis_node(
                     "published_at": ev.get("published_at"),
                     "origin_group": ev.get("origin_group"),
                     "retrieval_score": ev.get("rerank_score", ev.get("retrieval_score", 0.0)),
-                    "nli_label": pred.label,
+                    "nli_label": effective_label,
                     "nli_probabilities": pred.probabilities,
                     "passage": ev["passage"],
                 }

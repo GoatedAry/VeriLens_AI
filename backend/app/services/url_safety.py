@@ -17,6 +17,7 @@ ALLOWED_CONTENT_TYPES = {
     "text/html",
     "application/xhtml+xml",
     "text/plain",
+    "application/pdf",
 }
 
 
@@ -36,6 +37,7 @@ class SafeFetchResult:
     content_type: str
     text: str
     truncated: bool
+    raw_bytes: bytes = b""
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -212,13 +214,24 @@ async def safe_fetch_public_url(
                     total += len(chunk)
 
                 raw_body = b"".join(chunks)
+                resolved_ct = media_type or "text/html"
+                if resolved_ct == "application/pdf":
+                    return SafeFetchResult(
+                        requested_url=raw_url,
+                        final_url=current_url,
+                        status_code=resp.status_code,
+                        content_type=resolved_ct,
+                        text="",
+                        truncated=truncated,
+                        raw_bytes=raw_body,
+                    )
                 encoding = resp.encoding or "utf-8"
                 decoded = raw_body.decode(encoding, errors="replace")
                 return SafeFetchResult(
                     requested_url=raw_url,
                     final_url=current_url,
                     status_code=resp.status_code,
-                    content_type=media_type or "text/html",
+                    content_type=resolved_ct,
                     text=decoded,
                     truncated=truncated,
                 )

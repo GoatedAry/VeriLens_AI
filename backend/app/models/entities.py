@@ -346,3 +346,27 @@ class JobEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     investigation: Mapped[Investigation] = relationship(back_populates="events")
+
+
+class FactCheckRecord(Base):
+    __tablename__ = "fact_check_records"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id",
+            "investigation_id",
+            "record_id",
+            name="uq_fact_check_records_scope",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    investigation_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("investigations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    record_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

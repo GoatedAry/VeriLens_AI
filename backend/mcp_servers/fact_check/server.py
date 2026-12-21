@@ -5,12 +5,16 @@ from __future__ import annotations
 import hashlib
 import time
 from typing import Any
+from uuid import UUID
 
 import httpx
 from mcp.server.fastmcp import FastMCP
+from sqlalchemy import select
 
-from app.config import get_settings
-from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
+from app.config import Settings, get_settings
+from app.db import get_session_factory
+from app.models.entities import FactCheckRecord
+from mcp_servers.common.auth import McpScope, ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result, unavailable_result
 from mcp_servers.common.fixtures import FIXTURE_FACT_CHECKS
 from mcp_servers.common.runner import build_http_app, run_mcp_cli
@@ -18,8 +22,56 @@ from mcp_servers.common.runner import build_http_app, run_mcp_cli
 SERVER_NAME = "fact_check"
 mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
 
-# Scoped in-memory store keyed by (actor_id, investigation_id, record_id)
-_SCOPED_RECORDS: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+def _save_scoped_record(
+    scope: McpScope, record_id: str, payload: dict[str, Any], settings: Settings
+) -> None:
+    """Persist scoped fact-check record in PostgreSQL so it survives restarts."""
+    try:
+        inv_uuid = UUID(scope.investigation_id)
+    except ValueError:
+        return
+    factory = get_session_factory(settings)
+    with factory() as db:
+        existing = db.scalar(
+            select(FactCheckRecord).where(
+                FactCheckRecord.owner_id == scope.actor_id,
+                FactCheckRecord.investigation_id == inv_uuid,
+                FactCheckRecord.record_id == record_id,
+            )
+        )
+        if existing is None:
+            db.add(
+                FactCheckRecord(
+                    owner_id=scope.actor_id,
+                    investigation_id=inv_uuid,
+                    record_id=record_id,
+                    payload_json=payload,
+                )
+            )
+        else:
+            existing.payload_json = payload
+        db.commit()
+
+
+def _get_scoped_record(
+    scope: McpScope, record_id: str, settings: Settings
+) -> dict[str, Any] | None:
+    """Load scoped fact-check record from PostgreSQL."""
+    try:
+        inv_uuid = UUID(scope.investigation_id)
+    except ValueError:
+        return None
+    factory = get_session_factory(settings)
+    with factory() as db:
+        row = db.scalar(
+            select(FactCheckRecord).where(
+                FactCheckRecord.owner_id == scope.actor_id,
+                FactCheckRecord.investigation_id == inv_uuid,
+                FactCheckRecord.record_id == record_id,
+            )
+        )
+        return dict(row.payload_json) if row is not None else None
 
 
 def _token_overlap_score(query: str, text: str) -> float:
@@ -68,7 +120,7 @@ async def search_fact_checks(
             score = _token_overlap_score(clean_claim, item["claim_text"])
             if score > 0:
                 rec = {**item, "match_score": score}
-                _SCOPED_RECORDS[(scope.actor_id, scope.investigation_id, item["record_id"])] = rec
+                _save_scoped_record(scope, str(item["record_id"]), rec, settings)
                 matches.append(rec)
         matches.sort(key=lambda r: float(r["match_score"]), reverse=True)
         selected = matches[:limit]
@@ -127,7 +179,7 @@ async def search_fact_checks(
                 "published_at": rev.get("reviewDate"),
                 "title": str(rev.get("title") or ""),
             }
-            _SCOPED_RECORDS[(scope.actor_id, scope.investigation_id, rec_id)] = rec
+            _save_scoped_record(scope, rec_id, rec, settings)
             records.append(rec)
 
     return ok_result(
@@ -151,7 +203,7 @@ async def retrieve_fact_check(record_id: str) -> dict[str, Any]:
     except ScopeAuthorizationError as exc:
         return error_result(code="forbidden_scope", message=str(exc), started_at=started)
 
-    rec = _SCOPED_RECORDS.get((scope.actor_id, scope.investigation_id, record_id))
+    rec = _get_scoped_record(scope, record_id, settings)
     if rec is None:
         return error_result(
             code="record_not_found",

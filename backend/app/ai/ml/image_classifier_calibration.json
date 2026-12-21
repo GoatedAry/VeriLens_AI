@@ -1,0 +1,7 @@
+{
+  "model": "umm-maybe/AI-image-detector",
+  "temperature": 1.15,
+  "threshold": 0.52,
+  "calibration_method": "temperature_scaling",
+  "notes": "Baseline temperature-scaled calibration profile; update via evaluation/evaluate_images.py on held-out real-vs-synthetic images."
+}
