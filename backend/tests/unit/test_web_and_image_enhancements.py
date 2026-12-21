@@ -1,0 +1,178 @@
+"""Unit tests for Tavily extract fallback and synthetic-image classifier."""
+
+from __future__ import annotations
+
+import io
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import torch
+from PIL import Image
+
+from app.ai.ml import images as ml_images
+from app.config import Settings
+from app.services.url_safety import UnsafeUrlError
+from mcp_servers.common.auth import McpScope
+from mcp_servers.image_forensics import server as image_server
+from mcp_servers.web_research import server as web_server
+
+
+@pytest.mark.asyncio
+async def test_fetch_article_uses_tavily_fallback_on_403(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live_settings = Settings(
+        app_env="test",
+        app_mode="live",
+        tavily_api_key="test-tavily-key",
+        supabase_jwt_secret="test-jwt-secret-1234567890-extra-bytes",
+    )
+    monkeypatch.setattr(web_server, "get_settings", lambda: live_settings)
+    monkeypatch.setattr(
+        web_server,
+        "get_verified_scope",
+        lambda **_: McpScope(
+            actor_id="user-1",
+            investigation_id=str(uuid4()),
+            allowed_server="web_research",
+            allowed_tools=("fetch_article",),
+            trace_id="trace-1",
+            mode="live",
+        ),
+    )
+    monkeypatch.setattr(
+        web_server,
+        "assert_safe_public_url",
+        lambda url, allow_demo_local=False: url,
+    )
+
+    async def fake_fetch(url: str) -> Any:
+        return SimpleNamespace(
+            requested_url=url,
+            final_url=url,
+            status_code=403,
+            content_type="text/html",
+            text="Forbidden",
+            truncated=False,
+        )
+
+    monkeypatch.setattr(web_server, "safe_fetch_public_url", fake_fetch)
+
+    class FakeTavilyClient:
+        def __init__(self, api_key: str) -> None:
+            self.api_key = api_key
+
+        def extract(self, urls: list[str], format: str = "text") -> dict[str, Any]:
+            return {
+                "results": [
+                    {
+                        "url": urls[0],
+                        "title": "Public Report",
+                        "raw_content": "Extracted public article body via Tavily.",
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(web_server, "TavilyClient", FakeTavilyClient)
+
+    res = await web_server.fetch_article("https://protected.example/report")
+    assert res["status"] == "ok"
+    assert res["data"]["text"] == "Extracted public article body via Tavily."
+    assert any("Tavily extract fallback" in w for w in res["warnings"])
+
+
+@pytest.mark.asyncio
+async def test_fetch_article_still_blocks_unsafe_url_before_tavily(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live_settings = Settings(
+        app_env="test",
+        app_mode="live",
+        tavily_api_key="test-tavily-key",
+        supabase_jwt_secret="test-jwt-secret-1234567890-extra-bytes",
+    )
+    monkeypatch.setattr(web_server, "get_settings", lambda: live_settings)
+    monkeypatch.setattr(
+        web_server,
+        "get_verified_scope",
+        lambda **_: McpScope(
+            actor_id="user-1",
+            investigation_id=str(uuid4()),
+            allowed_server="web_research",
+            allowed_tools=("fetch_article",),
+            trace_id="trace-2",
+            mode="live",
+        ),
+    )
+
+    def raise_unsafe(url: str, allow_demo_local: bool = False) -> str:
+        raise UnsafeUrlError("Local hostnames are forbidden.")
+
+    monkeypatch.setattr(web_server, "assert_safe_public_url", raise_unsafe)
+
+    res = await web_server.fetch_article("http://127.0.0.1/admin")
+    assert res["status"] == "error"
+    assert res["error"]["code"] == "unsafe_url"
+
+
+@pytest.mark.asyncio
+async def test_classify_and_detect_synthetic_image_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (32, 32), color=(120, 140, 160)).save(buf, format="PNG")
+    raw_png = buf.getvalue()
+
+    class FakeProcessor:
+        def __call__(self, images: Any, return_tensors: str = "pt") -> dict[str, torch.Tensor]:
+            return {"pixel_values": torch.zeros((1, 3, 32, 32))}
+
+    class FakeModel:
+        def __call__(self, **kwargs: Any) -> Any:
+            # Index 0 = artificial (logit 2.0), Index 1 = human (logit 0.0)
+            return SimpleNamespace(logits=torch.tensor([[2.0, 0.0]]))
+
+    monkeypatch.setattr(
+        ml_images,
+        "_load_image_classifier",
+        lambda model_name, device: (
+            FakeProcessor(),
+            FakeModel(),
+            {0: "artificial", 1: "human"},
+            f"{model_name}@test",
+        ),
+    )
+
+    enabled_settings = Settings(
+        app_env="test",
+        app_mode="demo",
+        enable_image_classifier=True,
+        image_classifier_model="umm-maybe/AI-image-detector",
+    )
+    monkeypatch.setattr(image_server, "get_settings", lambda: enabled_settings)
+    monkeypatch.setattr(
+        image_server,
+        "get_verified_scope",
+        lambda **_: McpScope(
+            actor_id="user-1",
+            investigation_id=str(uuid4()),
+            allowed_server="image_forensics",
+            allowed_tools=("detect_synthetic_image",),
+            trace_id="trace-3",
+            mode="demo",
+        ),
+    )
+    monkeypatch.setattr(
+        image_server,
+        "_load_scoped_image_bytes",
+        lambda image_id, actor_id: (SimpleNamespace(id=uuid4()), raw_png),
+    )
+
+    res = await image_server.detect_synthetic_image(str(uuid4()))
+    assert res["status"] == "ok"
+    assert res["data"]["status"] == "evaluated"
+    assert res["data"]["label"] == "synthetic"
+    assert res["data"]["score"] > 0.8
+    assert res["data"]["model_revision"] == "umm-maybe/AI-image-detector@test"

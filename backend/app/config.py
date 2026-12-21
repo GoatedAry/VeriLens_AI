@@ -60,8 +60,8 @@ class Settings(BaseSettings):
     local_chroma_dir: str = ".chroma_data"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     nli_model: str = "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
-    image_classifier_model: str = ""
-    enable_image_classifier: bool = False
+    image_classifier_model: str = "umm-maybe/AI-image-detector"
+    enable_image_classifier: bool = True
     ocr_enabled: bool = True
 
     # MCP

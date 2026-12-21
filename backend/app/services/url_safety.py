@@ -162,7 +162,18 @@ async def safe_fetch_public_url(
     http_client = client or httpx.AsyncClient(
         follow_redirects=False,
         timeout=httpx.Timeout(timeout_seconds),
-        headers={"User-Agent": "VeriLensAI/0.1 (+evidence-verification; public-fetch-only)"},
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 VeriLensAI/0.1"
+            ),
+            "Accept": (
+                "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                "text/plain;q=0.8,*/*;q=0.5"
+            ),
+            "Accept-Language": "en-US,en;q=0.9",
+            "Upgrade-Insecure-Requests": "1",
+        },
     )
 
     try:

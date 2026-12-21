@@ -31,6 +31,7 @@ def pg_test_env(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str,
     os.environ["LOCAL_CHROMA_DIR"] = str(chroma_dir)
     os.environ["DEMO_AUTH_SECRET"] = "test-demo-secret-1234567890-extra-bytes"
     os.environ["MCP_INTERNAL_AUTH_SECRET"] = "test-mcp-secret-1234567890-extra-bytes"
+    os.environ["ENABLE_IMAGE_CLASSIFIER"] = "false"
 
     clear_settings_cache()
     reset_db_state()

@@ -33,6 +33,6 @@ AI-powered misinformation investigation and digital evidence verification platfo
 - **Rollout:** Run `alembic upgrade head` before starting updated API/worker/MCP containers. Keep MCP servers strictly on internal private networks.
 - **Rollback:** Roll back image tags and execute `alembic downgrade -1` only if a schema migration must be reverted; rebuild derived Chroma collections from PostgreSQL if embedding models change.
 - **Limitations:**
-  - `APP_MODE=demo` uses explicit fixture providers and displays a `DEMO — fixture data` banner/watermark; `APP_MODE=live` requires external Supabase, Groq, Tavily, and optional Fact-Check API keys.
-  - Synthetic-image classification (`ENABLE_IMAGE_CLASSIFIER`) is disabled (`not_evaluated`) until held-out GenImage calibration evaluation is completed.
+  - `APP_MODE=demo` uses explicit fixture providers and displays a `DEMO — fixture data` banner/watermark; `APP_MODE=live` requires external Supabase, Groq, Tavily, and optional Fact-Check API keys (with Tavily `extract` fallback when direct article fetches are blocked or JS-rendered).
+  - Synthetic-image classification (`ENABLE_IMAGE_CLASSIFIER=true`, `umm-maybe/AI-image-detector`) provides a probabilistic score; full held-out GenImage calibration is still pending.
   - Perceptual-hash image matching queries only the authorized local index, never the public web.

@@ -83,6 +83,33 @@ def _extract_html_article(html: str, final_url: str) -> dict[str, Any]:
     }
 
 
+def _tavily_extract_fallback(safe_url: str, tavily_api_key: str) -> dict[str, Any] | None:
+    """Fallback to Tavily extract for JS-rendered or bot-protected public pages."""
+    if not tavily_api_key:
+        return None
+    try:
+        client = TavilyClient(api_key=tavily_api_key)
+        resp = client.extract(urls=[safe_url], format="text")
+        results = resp.get("results", []) if isinstance(resp, dict) else []
+        for item in results:
+            raw_text = str(item.get("raw_content") or item.get("content") or "").strip()
+            if raw_text:
+                final_url = str(item.get("url") or safe_url)
+                return {
+                    "title": str(item.get("title") or final_url),
+                    "text": raw_text,
+                    "canonical_url": final_url,
+                    "author": None,
+                    "published_at": None,
+                    "retrieved_at": datetime.now(UTC).isoformat(),
+                    "content_hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest(),
+                    "fetch_status": "ok",
+                }
+    except Exception:
+        return None
+    return None
+
+
 @mcp.tool()
 async def search_web(
     query: str,
@@ -210,6 +237,7 @@ async def fetch_article(url: str) -> dict[str, Any]:
             started_at=started,
         )
 
+    fallback_err: dict[str, Any] | None = None
     try:
         fetched = await safe_fetch_public_url(safe_url)
     except UnsafeUrlError as exc:
@@ -220,36 +248,76 @@ async def fetch_article(url: str) -> dict[str, Any]:
             started_at=started,
         )
     except FetchLimitError as exc:
-        return error_result(
+        fallback_err = error_result(
             code="fetch_limit_exceeded",
             message=str(exc),
             trace_id=scope.trace_id,
             started_at=started,
         )
+        fetched = None
     except Exception as exc:
-        return unavailable_result(
+        fallback_err = unavailable_result(
             code="fetch_failed",
             message=f"Unable to fetch URL safely: {type(exc).__name__}",
             retryable=True,
             trace_id=scope.trace_id,
             started_at=started,
         )
+        fetched = None
 
-    if fetched.status_code >= 400:
-        return unavailable_result(
+    if fetched is not None and fetched.status_code >= 400:
+        fallback_err = unavailable_result(
             code=f"http_{fetched.status_code}",
             message=f"Target URL returned HTTP {fetched.status_code}.",
             retryable=fetched.status_code >= 500,
             trace_id=scope.trace_id,
             started_at=started,
         )
+        fetched = None
 
-    article_data = _extract_html_article(fetched.text, fetched.final_url)
-    warnings = ["Response body truncated at 2 MB limit."] if fetched.truncated else []
+    if fetched is not None:
+        article_data = _extract_html_article(fetched.text, fetched.final_url)
+        if article_data["text"]:
+            warnings = ["Response body truncated at 2 MB limit."] if fetched.truncated else []
+            return ok_result(
+                data=article_data,
+                sources=[
+                    {
+                        "canonical_url": article_data["canonical_url"],
+                        "title": article_data["title"],
+                    }
+                ],
+                warnings=warnings,
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+
+    if scope.mode != "demo" and settings.tavily_api_key:
+        tavily_data = _tavily_extract_fallback(safe_url, settings.tavily_api_key)
+        if tavily_data is not None:
+            return ok_result(
+                data=tavily_data,
+                sources=[
+                    {
+                        "canonical_url": tavily_data["canonical_url"],
+                        "title": tavily_data["title"],
+                    }
+                ],
+                warnings=["Fetched via Tavily extract fallback after direct fetch limitation."],
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+
+    if fallback_err is not None:
+        return fallback_err
+
+    # Direct fetch succeeded with HTTP < 400 but extracted empty text and no fallback applied.
+    assert fetched is not None
+    empty_data = _extract_html_article(fetched.text, fetched.final_url)
     return ok_result(
-        data=article_data,
-        sources=[{"canonical_url": article_data["canonical_url"], "title": article_data["title"]}],
-        warnings=warnings,
+        data=empty_data,
+        sources=[{"canonical_url": empty_data["canonical_url"], "title": empty_data["title"]}],
+        warnings=[],
         trace_id=scope.trace_id,
         started_at=started,
     )

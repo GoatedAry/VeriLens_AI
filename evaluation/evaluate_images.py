@@ -12,8 +12,13 @@ from PIL import Image, ImageDraw, ImageFont
 BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
-from app.ai.ml.images import compute_phash_hex, run_ocr_on_bytes  # noqa: E402
-from app.config import Settings  # noqa: E402
+from app.ai.ml.images import (
+    ImageClassifierUnavailableError,
+    classify_synthetic_image,
+    compute_phash_hex,
+    run_ocr_on_bytes,
+)
+from app.config import Settings
 
 
 def main() -> None:
@@ -29,6 +34,15 @@ def main() -> None:
     ocr_res = run_ocr_on_bytes(raw)
     phash = compute_phash_hex(raw)
 
+    classifier_status = "not_evaluated"
+    classifier_result: dict[str, object] | None = None
+    if settings.enable_image_classifier and settings.image_classifier_model:
+        try:
+            classifier_result = classify_synthetic_image(raw, settings)
+            classifier_status = "evaluated"
+        except ImageClassifierUnavailableError as exc:
+            classifier_status = f"unavailable ({exc})"
+
     print(
         json.dumps(
             {
@@ -38,7 +52,9 @@ def main() -> None:
                 "ocr_confidence": ocr_res.get("confidence"),
                 "phash": phash,
                 "synthetic_image_classifier_enabled": settings.enable_image_classifier,
-                "synthetic_image_classifier_status": "not_evaluated",
+                "synthetic_image_classifier_model": settings.image_classifier_model,
+                "synthetic_image_classifier_status": classifier_status,
+                "synthetic_image_classifier_result": classifier_result,
             },
             indent=2,
         )

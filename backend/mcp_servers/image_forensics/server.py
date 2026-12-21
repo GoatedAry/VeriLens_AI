@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from PIL import ExifTags, Image
 from sqlalchemy import select
 
+from app.ai.ml.images import ImageClassifierUnavailableError, classify_synthetic_image
 from app.config import get_settings
 from app.db import get_session_factory
 from app.models.entities import Upload
@@ -173,7 +174,7 @@ async def detect_synthetic_image(image_id: str) -> dict[str, Any]:
         return error_result(code="forbidden_scope", message=str(exc), started_at=started)
 
     try:
-        upload, _ = _load_scoped_image_bytes(image_id, scope.actor_id)
+        upload, raw = _load_scoped_image_bytes(image_id, scope.actor_id)
     except (ValueError, PermissionError, FileNotFoundError) as exc:
         return error_result(
             code="image_not_found",
@@ -198,9 +199,29 @@ async def detect_synthetic_image(image_id: str) -> dict[str, Any]:
             started_at=started,
         )
 
-    return unavailable_result(
-        code="classifier_not_calibrated",
-        message="Configured classifier model has no validated calibration profile loaded.",
+    try:
+        pred = classify_synthetic_image(raw, settings)
+    except ImageClassifierUnavailableError as exc:
+        return unavailable_result(
+            code="image_classifier_unavailable",
+            message=str(exc),
+            trace_id=scope.trace_id,
+            started_at=started,
+        )
+
+    return ok_result(
+        data={
+            "image_id": str(upload.id),
+            "status": "evaluated",
+            "model_revision": pred["model_revision"],
+            "score": pred["score"],
+            "label": pred["label"],
+            "probabilities": pred["probabilities"],
+            "limitations": [
+                "Synthetic-image detection scores are probabilistic signals, "
+                "not definitive proof of manipulation."
+            ],
+        },
         trace_id=scope.trace_id,
         started_at=started,
     )
