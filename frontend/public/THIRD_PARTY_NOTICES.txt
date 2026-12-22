@@ -1,6 +1,6 @@
 VeriLens AI frontend third-party notices
 
-Inter and Newsreader font notices are included separately in /fonts/.
+Inter, Newsreader, Instrument Serif, and JetBrains Mono font notices are included separately in /fonts/ (Inter-LICENSE.txt, Newsreader-LICENSE.txt, InstrumentSerif-OFL.txt, and JetBrainsMono-OFL.txt).
 
 @babel/runtime 7.29.20 — MIT
 

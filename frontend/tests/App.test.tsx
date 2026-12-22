@@ -33,8 +33,22 @@ describe('VeriLens Frontend Phase 1 Shell', () => {
     }
     expect(screen.queryByRole('link', { name: 'View Dashboard' })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(document.querySelector('.optic img')).toHaveAttribute('src', '/lens.webp');
+    expect(document.querySelector('.scene-robot')).toHaveAttribute('src', '/landing-assets/hero-robot.png');
     expect(document.querySelector('canvas')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Verify/i }));
+    expect(screen.getByText(/Test every layer of the claim\./i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Inspect 03 Natural Language Inference/i }));
+    expect(screen.getByText(/Subsystem 03 \/ 06/i)).toBeInTheDocument();
+
+    const scanTrigger = screen.getByRole('button', { name: /Inspect VeriLens Sentinel investigation unit/i });
+    fireEvent.click(scanTrigger);
+    expect(screen.getByRole('complementary', { name: /Investigation unit telemetry/i })).toBeVisible();
+    const closeScan = screen.getByRole('button', { name: /Close unit inspection/i });
+    closeScan.focus();
+    fireEvent.click(closeScan);
+    expect(scanTrigger).toHaveFocus();
 
     fireEvent.click(screen.getAllByRole('link', { name: 'Start Investigation' })[0]);
     expect(await screen.findByRole('heading', { name: 'Demo workspace' })).toBeInTheDocument();
