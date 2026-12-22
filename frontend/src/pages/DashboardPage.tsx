@@ -1,196 +1,162 @@
-import { Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
-import { StatusBadge } from '../components/StatusBadge';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
+import { Panel } from '../components/ui/Surface';
 import type { InputType, InvestigationStatus, InvestigationSummary } from '../types/api';
+
+const statuses = {
+  queued: ['Queued', 'neutral'],
+  running: ['Running', 'info'],
+  completed: ['Completed', 'success'],
+  partial: ['Partial', 'warning'],
+  needs_review: ['Needs Review', 'warning'],
+  failed: ['Failed', 'danger'],
+  canceled: ['Canceled', 'neutral'],
+} as const satisfies Record<InvestigationStatus, readonly [string, string]>;
+
+const inputLabels = { text: 'Text', url: 'URL', image: 'Image' };
 
 export function DashboardPage() {
   const { token } = useAuth();
   const [items, setItems] = useState<InvestigationSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<InvestigationStatus | ''>('');
-  const [typeFilter, setTypeFilter] = useState<InputType | ''>('');
-  const [searchTerm, setSearchTerm] = useState('');
-
-  const loadList = useCallback(async () => {
-    if (!token) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiClient.listInvestigations(token, {
-        status: statusFilter,
-        input_type: typeFilter,
-      });
-      setItems(res.items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load investigations.');
-    } finally {
-      setLoading(false);
-    }
-  }, [token, statusFilter, typeFilter]);
+  const [listError, setListError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [status, setStatus] = useState<InvestigationStatus | ''>('');
+  const [inputType, setInputType] = useState<InputType | ''>('');
+  const [search, setSearch] = useState('');
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const deleteLock = useRef(false);
+  const removed = useRef(new Set<string>());
 
   useEffect(() => {
-    void loadList();
-  }, [loadList]);
-
-  async function handleDelete(id: string) {
     if (!token) return;
+    let active = true;
+    setLoading(true);
+    setListError(null);
+
+    void apiClient.listInvestigations(token, { status, input_type: inputType })
+      .then(({ items }) => {
+        if (active) setItems(items.filter((item) => !removed.current.has(item.id)));
+      })
+      .catch((error: unknown) => {
+        if (active) setListError(error instanceof Error ? error.message : 'Failed to load investigations.');
+      })
+      .finally(() => { if (active) setLoading(false); });
+
+    return () => { active = false; };
+  }, [token, status, inputType, retry]);
+
+  async function removeInvestigation(id: string) {
+    if (!token || deleteLock.current) return;
+    deleteLock.current = true;
+    setDeleting(id);
+    setDeleteError(null);
     try {
       await apiClient.deleteInvestigation(token, id);
-      setItems((prev) => prev.filter((item) => item.id !== id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed.');
+      removed.current.add(id);
+      setItems((current) => current.filter((item) => item.id !== id));
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : 'Failed to delete investigation.');
+    } finally {
+      deleteLock.current = false;
+      setDeleting(null);
     }
   }
 
-  const filtered = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.input_preview.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q) ||
-        item.stage.toLowerCase().includes(q),
-    );
-  }, [items, searchTerm]);
+  const query = search.trim().toLowerCase();
+  const visible = items.filter(({ id, input_preview, stage }) =>
+    [id, input_preview, stage].some((value) => value.toLowerCase().includes(query)),
+  );
+  const hasFilters = Boolean(query || status || inputType);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-navy-900">Your Investigations</h1>
-          <p className="text-sm text-slate-600">
-            Private investigation history ({filtered.length} shown).
-          </p>
-        </div>
-        <Link
-          to="/investigations/new"
-          className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>New Investigation</span>
+    <>
+      <header className="ws-heading">
+        <div><h1>Your Investigations</h1><p>Search and revisit your private investigation history.</p></div>
+        <Link to="/investigations/new" className="vl-button" data-variant="primary">
+          <Plus size={18} aria-hidden="true" />New Investigation
         </Link>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border border-slate-200 bg-white p-4">
-        <div>
-          <label htmlFor="search-history" className="block text-xs font-medium text-slate-600">
-            Search
-          </label>
-          <input
-            id="search-history"
-            type="search"
-            placeholder="Filter by excerpt or ID..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          />
+      </header>
+      <Panel aria-label="Investigation filters" className="ws-filters">
+        <div className="ws-field">
+          <label htmlFor="search-history">Search</label>
+          <Input id="search-history" type="search" placeholder="Excerpt, ID, or stage" value={search}
+            onChange={(event) => setSearch(event.target.value)} />
         </div>
-        <div>
-          <label htmlFor="filter-status" className="block text-xs font-medium text-slate-600">
-            Status
-          </label>
-          <select
-            id="filter-status"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as InvestigationStatus | '')}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm bg-white"
-          >
+        <div className="ws-field">
+          <label htmlFor="filter-status">Status</label>
+          <select id="filter-status" className="vl-input" value={status}
+            onChange={(event) => setStatus(event.target.value as InvestigationStatus | '')}>
             <option value="">All statuses</option>
-            <option value="queued">Queued</option>
-            <option value="running">Running</option>
-            <option value="completed">Completed</option>
-            <option value="partial">Partial</option>
-            <option value="needs_review">Needs Review</option>
-            <option value="failed">Failed</option>
-            <option value="canceled">Canceled</option>
+            {Object.entries(statuses).map(([value, [label]]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
-        <div>
-          <label htmlFor="filter-type" className="block text-xs font-medium text-slate-600">
-            Input Type
-          </label>
-          <select
-            id="filter-type"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value as InputType | '')}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm bg-white"
-          >
+        <div className="ws-field">
+          <label htmlFor="filter-type">Input type</label>
+          <select id="filter-type" className="vl-input" value={inputType}
+            onChange={(event) => setInputType(event.target.value as InputType | '')}>
             <option value="">All inputs</option>
-            <option value="text">Text</option>
-            <option value="url">URL</option>
-            <option value="image">Image</option>
+            {Object.entries(inputLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </div>
-      </div>
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-          {error}
+      </Panel>
+      <section className="ws-history space-y-3" aria-labelledby="history-heading" aria-busy={loading}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="history-heading" className="ws-section-title">History</h2>
+          {!loading && !listError && <p className="ws-muted" role="status">{visible.length} shown</p>}
         </div>
-      )}
-
-      {loading ? (
-        <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Loading investigations...
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-white p-8 text-center space-y-3">
-          <p className="text-sm font-medium text-slate-800">No investigations found.</p>
-          <p className="text-xs text-slate-500">
-            Submit a factual statement, article URL, or image screenshot to begin.
-          </p>
-        </div>
-      ) : (
-        <ul className="space-y-3">
-          {filtered.map((item) => (
-            <li
-              key={item.id}
-              className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="space-y-1 min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge status={item.status} />
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium uppercase text-slate-700">
-                    {item.input_type}
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    Stage: {item.stage}
-                  </span>
-                </div>
-                <Link
-                  to={`/investigations/${item.id}`}
-                  className="block text-sm font-medium text-navy-900 hover:underline break-words"
-                >
-                  {item.input_preview || `Investigation ${item.id}`}
-                </Link>
-                <p className="text-xs text-slate-500">
-                  Created {new Date(item.created_at).toLocaleString()}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Link
-                  to={`/investigations/${item.id}`}
-                  className="rounded border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Open
-                </Link>
-                <button
-                  type="button"
-                  aria-label={`Delete investigation ${item.id}`}
-                  onClick={() => void handleDelete(item.id)}
-                  className="rounded border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+        {deleteError && <p role="alert" className="ws-alert">{deleteError}</p>}
+        {loading ? <LoadingState label="Loading investigations…" /> : listError ? (
+          <Panel className="space-y-3">
+            <p role="alert" className="ws-alert">{listError}</p>
+            <Button variant="secondary" onClick={() => setRetry((value) => value + 1)}>Try again</Button>
+          </Panel>
+        ) : visible.length === 0 ? (
+          <Panel className="space-y-3">
+            <p className="font-semibold">No investigations found.</p>
+            <p className="ws-muted">{hasFilters ? 'Try another search or clear the filters.' :
+              'Submit a text claim, public URL, or image to start your first investigation.'}</p>
+            {hasFilters && <Button variant="secondary" onClick={() => { setSearch(''); setStatus(''); setInputType(''); }}>
+              Clear filters
+            </Button>}
+          </Panel>
+        ) : (
+          <ul className="space-y-2">
+            {visible.map((item) => {
+              const [label, tone] = statuses[item.status] ?? statuses.queued;
+              const to = '/investigations/' + item.id;
+              return (
+                <li key={item.id} className="vl-card">
+                  <div className="min-w-0">
+                    <div className="ws-row-meta">
+                      <Badge tone={tone}>{label}</Badge>
+                      <span className="ws-muted">{inputLabels[item.input_type]}</span>
+                      <span className="ws-muted">Stage: {item.stage}</span>
+                    </div>
+                    <Link to={to}>{item.input_preview || 'Investigation ' + item.id}</Link>
+                    <p className="ws-row-time">Created <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Link to={to} className="vl-button" data-variant="secondary">Open <ArrowUpRight size={15} aria-hidden="true" /></Link>
+                    <Button variant="danger" disabled={deleting !== null} aria-label={'Delete investigation ' + item.id}
+                      onClick={() => void removeInvestigation(item.id)}>
+                      <Trash2 size={16} aria-hidden="true" />{deleting === item.id ? 'Deleting…' : 'Delete'}
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </>
   );
 }

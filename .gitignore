@@ -20,14 +20,44 @@ test-results/
 
 # Local data, models, secrets
 .env
+.env.*
+!.env.example
+!.env.*.example
 .env.local
 .env.*.local
+*.pem
+*.key
 .pgdata/
+.pgdata*/
 .verilens_storage/
+.verilens_storage*/
 .chroma_data/
+.chroma_data*/
+/chroma_data/
+.cache/
+.hf_cache/
+hf_cache/
+huggingface/
+.EasyOCR/
+easyocr_cache/
+/models/
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.h5
 *.sqlite
+*.sqlite3
 *.db
 .tmp_*
+tmp/
+*.tmp
+*.bak
+*.pid
+*.tsbuildinfo
+.handle_pids.json
 
 # Logs & OS
 *.log

@@ -215,8 +215,12 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_APP_MODE: ${APP_MODE:-demo}
+        VITE_SUPABASE_URL: ${SUPABASE_URL:-}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
     ports:
-      - "127.0.0.1:5173:80"
+      - "127.0.0.1:5173:8080"
     depends_on:
       api:
         condition: service_healthy

@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     rate_limit_requests_per_minute: int = Field(default=60, ge=5, le=1000)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     max_image_pixels: int = Field(default=20_000_000, ge=1024)
+    pdf_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
+    pdf_extract_timeout_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
+    pdf_max_pages: int = Field(default=100, ge=1, le=500)
+    pdf_max_text_chars: int = Field(default=200_000, ge=1000, le=2_000_000)
     log_level: str = "INFO"
 
     @model_validator(mode="after")

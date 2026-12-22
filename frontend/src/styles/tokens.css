@@ -1,0 +1,64 @@
+@font-face {
+  font-family: 'VeriLens Inter';
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'VeriLens Newsreader';
+  src: url('/fonts/newsreader-latin-standard-normal.woff2') format('woff2');
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'VeriLens Newsreader';
+  src: url('/fonts/newsreader-latin-standard-italic.woff2') format('woff2');
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+:where([data-verilens-route], [data-verilens-theme]) {
+  --vl-obsidian: #050709;
+  --vl-graphite: #10151c;
+  --vl-surface: #171e27;
+  --vl-surface-raised: #222c39;
+  --vl-border: #394756;
+  --vl-control-border: #667688;
+  --vl-text: #eff3f9;
+  --vl-muted: #a9b0bc;
+  --vl-accent: #bfd5ef;
+  --vl-accent-hover: #d5e5f8;
+  --vl-on-accent: #172941;
+  --vl-focus: #d4e4ff;
+  --vl-focus-offset: #0b1016;
+
+  --vl-neutral-text: #d5dee9;
+  --vl-neutral-surface: #273240;
+  --vl-info-text: #c3d9f6;
+  --vl-info-surface: #22344c;
+  --vl-success-text: #b7dccb;
+  --vl-success-surface: #223a34;
+  --vl-warning-text: #ecd3a3;
+  --vl-warning-surface: #3b3124;
+  --vl-danger-text: #f0babc;
+  --vl-danger-surface: #412a30;
+
+  --vl-font-body: 'VeriLens Inter', Inter, system-ui, sans-serif;
+  --vl-font-display: 'VeriLens Newsreader', Georgia, serif;
+  --vl-space-1: 0.25rem;
+  --vl-space-2: 0.5rem;
+  --vl-space-3: 0.75rem;
+  --vl-space-4: 1rem;
+  --vl-space-5: 1.5rem;
+  --vl-space-6: 2rem;
+  --vl-radius-control: 0.625rem;
+  --vl-radius-card: 0.875rem;
+  --vl-radius-panel: 1rem;
+  --vl-radius-pill: 999px;
+  --vl-control-height: 2.75rem;
+  --vl-motion-time: 160ms;
+  --vl-motion-ease: cubic-bezier(.2, .7, .3, 1);
+}

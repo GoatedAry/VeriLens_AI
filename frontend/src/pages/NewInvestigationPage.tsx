@@ -1,223 +1,202 @@
-import { FileText, Image as ImageIcon, Link2 } from 'lucide-react';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { apiClient } from '../api/client';
+import { ArrowRight } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { apiClient, ApiError } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import { Button } from '../components/ui/Button';
+import { Input } from '../components/ui/Input';
+import { LoadingState } from '../components/ui/LoadingState';
+import { Panel } from '../components/ui/Surface';
+import { Tabs } from '../components/ui/Tabs';
 import type { InputType } from '../types/api';
+
+const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+function isPublicUrl(value: string) {
+  if (!/^https?:\/\/[^\s]+$/i.test(value) || value.length > 2048) return false;
+  try {
+    const parsed = new URL(value);
+    return Boolean(parsed.hostname && !parsed.username && !parsed.password);
+  } catch {
+    return false;
+  }
+}
 
 export function NewInvestigationPage() {
   const { token } = useAuth();
   const navigate = useNavigate();
-
   const [inputType, setInputType] = useState<InputType>('text');
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [context, setContext] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const busy = useRef(false);
+  const mounted = useRef(false);
+  const upload = useRef<{ file: File; id: string } | null>(null);
+  const attempt = useRef<{ signature: string; key: string } | null>(null);
 
-  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0] || null;
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const objectUrl = file ? URL.createObjectURL(file) : null;
+    setPreview(objectUrl);
+    return () => { if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [file]);
+
+  function selectFile(selected: File | null) {
     setError(null);
-    setSelectedFile(file);
-    if (previewUrl) {
-      URL.revokeObjectURL(previewUrl);
-      setPreviewUrl(null);
-    }
-    if (file) {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-        setError('Please select a JPEG, PNG, or WebP image.');
-        setSelectedFile(null);
-        return;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setError('Image exceeds the 10 MB limit.');
-        setSelectedFile(null);
-        return;
-      }
-      setPreviewUrl(URL.createObjectURL(file));
+    upload.current = null;
+    if (selected && !imageTypes.includes(selected.type)) {
+      setFile(null);
+      setError('Please select a JPEG, PNG, or WebP image.');
+    } else if (selected && selected.size > 10 * 1024 * 1024) {
+      setFile(null);
+      setError('Image exceeds the 10 MB limit.');
+    } else {
+      setFile(selected);
     }
   }
 
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!token) return;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!token || busy.current) return;
     setError(null);
 
-    if (inputType === 'text') {
-      const trimmed = text.trim();
-      if (trimmed.length < 1 || trimmed.length > 12_000) {
-        setError('Text must be between 1 and 12,000 characters.');
-        return;
-      }
-    } else if (inputType === 'url') {
-      const trimmed = url.trim();
-      if (!/^https?:\/\/\S+/i.test(trimmed) || trimmed.length > 2048) {
-        setError('Enter a valid public http(s) URL (max 2,048 characters).');
-        return;
-      }
-    } else if (!selectedFile) {
-      setError('Please choose an image file to upload.');
+    const claim = text.trim();
+    const article = url.trim();
+    const note = context.trim();
+    if (inputType === 'text' && (!claim || Array.from(claim).length > 12_000)) {
+      setError('Text must be between 1 and 12,000 characters.');
+      return;
+    }
+    if (inputType === 'url' && !isPublicUrl(article)) {
+      setError('Enter a valid public HTTP(S) URL without credentials (max 2,048 characters).');
+      return;
+    }
+    if (inputType === 'image' && (!file || Array.from(note).length > 12_000)) {
+      setError(file ? 'Context must be 12,000 characters or fewer.' : 'Please choose an image file to upload.');
       return;
     }
 
-    setSubmitting(true);
+    busy.current = true;
+    let stage = 'Creating investigation';
     try {
       let uploadId: string | undefined;
-      if (inputType === 'image' && selectedFile) {
-        const up = await apiClient.uploadImage(token, selectedFile);
-        uploadId = up.id;
+      if (inputType === 'image' && file) {
+        if (upload.current?.file !== file) {
+          stage = 'Uploading image';
+          setProgress(stage + '…');
+          const result = await apiClient.uploadImage(token, file);
+          if (!mounted.current) return;
+          upload.current = { file, id: result.id };
+        }
+        uploadId = upload.current.id;
       }
 
-      const created = await apiClient.createInvestigation(token, {
+      stage = 'Creating investigation';
+      setProgress(stage + '…');
+      const payload = {
         input_type: inputType,
-        text: inputType === 'text' ? text.trim() : inputType === 'image' && text.trim() ? text.trim() : undefined,
-        url: inputType === 'url' ? url.trim() : undefined,
+        text: inputType === 'text' ? claim : inputType === 'image' ? note || undefined : undefined,
+        url: inputType === 'url' ? article : undefined,
         upload_id: uploadId,
         options: { include_image_analysis: inputType === 'image' },
-        idempotency_key: crypto.randomUUID(),
-      });
-      navigate(`/investigations/${created.investigation_id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Submission failed.');
+      };
+      const signature = JSON.stringify(payload);
+      if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
+      const result = await apiClient.createInvestigation(token, { ...payload, idempotency_key: attempt.current.key });
+      if (mounted.current) navigate('/investigations/' + result.investigation_id);
+    } catch (failure) {
+      if (stage === 'Creating investigation' && failure instanceof ApiError && failure.status === 404) {
+        upload.current = null;
+      }
+      if (mounted.current) {
+        const message = failure instanceof Error ? failure.message : 'Please try again.';
+        setError((stage === 'Uploading image' ? 'Image upload failed. ' : 'Investigation could not be submitted. ') + message);
+      }
     } finally {
-      setSubmitting(false);
+      busy.current = false;
+      if (mounted.current) setProgress(null);
     }
   }
 
   return (
-    <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-navy-900">New Investigation</h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Submit a factual claim, article URL, or uploaded image/screenshot.
-        </p>
-      </div>
+    <div className="ws-narrow">
+      <header className="ws-heading">
+        <div><h1>New Investigation</h1><p>Choose the material you want to verify.</p></div>
+        <Link to="/dashboard" className="vl-button" data-variant="secondary">Back to history</Link>
+      </header>
+      <Panel aria-label="Investigation submission" className="ws-compose">
+        <form onSubmit={(event) => void submit(event)} noValidate aria-busy={Boolean(progress)}>
+          <fieldset disabled={Boolean(progress)} className="min-w-0">
+            <legend className="ws-section-title mb-3">Investigation input</legend>
+            <Tabs<InputType> label="Investigation input type" value={inputType}
+              onChange={(value) => { setInputType(value); setError(null); }}
+              tabs={[
+                { value: 'text', label: 'Text Claim', panel: (
+                  <div className="ws-field">
+                    <label htmlFor="claim-text">Claim or excerpt</label>
+                    <textarea id="claim-text" className="vl-input" rows={7} value={text} aria-describedby="claim-limit"
+                      onChange={(event) => setText(event.target.value)} placeholder="Paste a factual statement or short article excerpt" />
+                    <p id="claim-limit" className="ws-muted">{Array.from(text.trim()).length.toLocaleString()} / 12,000 characters</p>
+                  </div>
+                ) },
+                { value: 'url', label: 'Article URL', panel: (
+                  <div className="ws-field">
+                    <label htmlFor="article-url">Public article URL (HTTP or HTTPS)</label>
+                    <Input id="article-url" type="url" value={url} onChange={(event) => setUrl(event.target.value)}
+                      aria-describedby="url-help" placeholder="https://example.org/news/article" />
+                    <p id="url-help" className="ws-muted">Use a publicly accessible article URL. Private addresses and paywalled pages can’t be investigated.</p>
+                  </div>
+                ) },
+                { value: 'image', label: 'Image / Screenshot', panel: (
+                  <div className="space-y-4">
+                    <div className="ws-field">
+                      <input id="image-file" type="file" className="sr-only ws-file-input"
+                        accept={imageTypes.join(',')} aria-describedby="file-help"
+                        onChange={(event) => {
+                          const input = event.currentTarget;
+                          if (input.files?.[0]) selectFile(input.files[0]);
+                          input.value = '';
+                        }} />
+                      <label htmlFor="image-file" className="vl-button ws-file-action" data-variant="secondary">
+                        {file ? 'Replace image' : 'Upload an image'}
+                      </label>
+                      <p id="file-help" className="ws-muted">JPEG, PNG, or WebP. Up to 10 MB and 20 megapixels.</p>
+                    </div>
+                    {file && (
+                      <figure className="ws-preview space-y-2">
+                        {preview && <img src={preview} alt="Selected upload preview" />}
+                        <figcaption className="flex flex-wrap items-center justify-between gap-2 p-2">
+                          <span className="ws-muted break-all">{file.name}</span>
+                          <Button variant="secondary" onClick={() => selectFile(null)}>Remove image</Button>
+                        </figcaption>
+                      </figure>
+                    )}
+                    <div className="ws-field">
+                      <label htmlFor="image-context">Optional contextual note</label>
+                      <textarea id="image-context" className="vl-input" rows={4} value={context}
+                        onChange={(event) => setContext(event.target.value)}
+                        placeholder="Where did you find this image? What claim accompanies it?" />
+                    </div>
+                  </div>
+                ) },
+              ]} />
+          </fieldset>
 
-      <div role="tablist" aria-label="Investigation input type" className="grid grid-cols-3 gap-2">
-        {(
-          [
-            { id: 'text', label: 'Text Claim', icon: FileText },
-            { id: 'url', label: 'Article URL', icon: Link2 },
-            { id: 'image', label: 'Image / Screenshot', icon: ImageIcon },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = inputType === tab.id;
-          return (
-            <button
-              key={tab.id}
-              role="tab"
-              type="button"
-              aria-selected={active}
-              onClick={() => {
-                setInputType(tab.id);
-                setError(null);
-              }}
-              className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs sm:text-sm font-medium ${
-                active
-                  ? 'border-teal-600 bg-teal-50 text-teal-800'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        {inputType === 'text' && (
-          <div>
-            <label htmlFor="claim-text" className="block text-sm font-medium text-slate-700">
-              Claim or excerpt (1–12,000 characters)
-            </label>
-            <textarea
-              id="claim-text"
-              rows={6}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Paste a factual statement or short article excerpt..."
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <p className="mt-1 text-xs text-slate-500">{text.trim().length} / 12,000 characters</p>
+          {error && <p className="ws-alert mt-4" role="alert">{error}</p>}
+          <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-[var(--vl-border)] pt-4">
+            <Button type="submit" disabled={Boolean(progress)}>Submit Investigation <ArrowRight size={17} aria-hidden="true" /></Button>
+            {progress && <LoadingState label={progress} />}
           </div>
-        )}
-
-        {inputType === 'url' && (
-          <div>
-            <label htmlFor="article-url" className="block text-sm font-medium text-slate-700">
-              Public article URL (HTTP or HTTPS)
-            </label>
-            <input
-              id="article-url"
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.org/news/statement"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              Only public HTTP(S) pages are fetched; paywalled or private addresses are rejected.
-            </p>
-          </div>
-        )}
-
-        {inputType === 'image' && (
-          <div className="space-y-3">
-            <div>
-              <label htmlFor="image-file" className="block text-sm font-medium text-slate-700">
-                Upload JPEG, PNG, or WebP (max 10 MB, 20 MP)
-              </label>
-              <input
-                id="image-file"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                onChange={handleFileChange}
-                className="mt-1 block w-full text-sm text-slate-600"
-              />
-            </div>
-            {previewUrl && (
-              <div className="rounded-lg border border-slate-200 p-2 bg-slate-50">
-                <img
-                  src={previewUrl}
-                  alt="Selected upload preview"
-                  className="max-h-56 mx-auto rounded object-contain"
-                />
-              </div>
-            )}
-            <div>
-              <label htmlFor="image-context" className="block text-sm font-medium text-slate-700">
-                Optional contextual note
-              </label>
-              <textarea
-                id="image-context"
-                rows={3}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Where was this image encountered or what claim accompanies it?"
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-        )}
-
-        <button
-          type="submit"
-          disabled={submitting}
-          className="w-full rounded-lg bg-navy-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-navy-900 disabled:opacity-50"
-        >
-          {submitting ? 'Submitting investigation...' : 'Submit Investigation'}
-        </button>
-      </form>
+        </form>
+      </Panel>
     </div>
   );
 }

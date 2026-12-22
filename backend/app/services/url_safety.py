@@ -10,6 +10,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import httpx
 
 MAX_HTML_BYTES = 2 * 1024 * 1024  # 2 MB decoded limit per PRD §4.1
+MAX_PDF_BYTES = 20 * 1024 * 1024  # 20 MB default PDF streaming limit
 MAX_REDIRECTS = 5
 ALLOWED_SCHEMES = {"http", "https"}
 ALLOWED_PORTS = {80, 443}
@@ -156,6 +157,7 @@ async def safe_fetch_public_url(
     *,
     timeout_seconds: float = 15.0,
     max_bytes: int = MAX_HTML_BYTES,
+    pdf_max_bytes: int = MAX_PDF_BYTES,
     client: httpx.AsyncClient | None = None,
 ) -> SafeFetchResult:
     """Fetch a public URL with hop-by-hop redirect validation and size limits."""
@@ -197,11 +199,12 @@ async def safe_fetch_public_url(
                         f"Unsupported content type '{media_type}'; expected HTML or plain text."
                     )
 
+                active_max_bytes = pdf_max_bytes if media_type == "application/pdf" else max_bytes
                 chunks: list[bytes] = []
                 total = 0
                 truncated = False
                 async for chunk in resp.aiter_bytes():
-                    remaining = max_bytes - total
+                    remaining = active_max_bytes - total
                     if remaining <= 0:
                         truncated = True
                         break

@@ -34,3 +34,102 @@
 - [x] **Phase 5:** `images.py` (Pillow/EXIF/EasyOCR/pHash), timeline endpoint, HTML/PDF report renderer, full React dashboard/detail/timeline/image/report/settings UI + E2E tests.
 - [x] **Phase 6:** Comprehensive security tests (cross-tenant, SSRF, XSS, prompt injection, log redaction, deletion purge), resilience tests, `evaluation/*.py` benchmark execution, `docs/{architecture,api,demo,evaluation,security}.md`, CodeRabbit review.
 - [x] **Phase 7:** `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml`, `render.yaml`, `.github/workflows/ci.yml`, `README.md`, final validation & regression pass. *(Note: Docker Compose build/up and cloud Render/live-key staging smoke tests were not executed locally due to absence of Docker daemon and external API/cloud credentials on host.)*
+
+## 4. Frontend modernization
+
+This sequence is scoped to the `frontend-modernization` branch. The application phases above describe the original implementation.
+
+- [x] **Phase 1 — Audit.** Inventoried the six routes, API and authentication contracts, reference assets, and regression coverage. `PRD.md` was absent from the checkout and accessible history.
+- [x] **Phase 2 — Integration foundation.** Captured the prototype landing and auth at 360, 768, and 1440 px and the desktop scroll chapters. Added scoped design tokens, local Inter and Newsreader with notices, and shared controls, surfaces, tabs, badges, and loading feedback. Split all six existing pages into lazy chunks. Production output contains no animation-library modules or WebGL renderer in this phase.
+- [x] **Phase 3 — Cinematic landing.** Port the reference landing, preserve mobile, reduced-motion and no-WebGL poster paths, wire the real investigation and dashboard CTAs, and verify visual parity and animation isolation.
+- [ ] **Phase 4 — Vesper authentication.** Implementation and local verification are complete. Staging Supabase email, session, and recovery verification remains open.
+- [x] **Phase 5 — Workspace shell, dashboard, creation, and settings.** Applied shared primitives and passed frontend and isolated demo API acceptance checks.
+- [x] **Phase 6 — Investigation detail.** Modernized all five panels and passed the frontend, isolated demo integration, and browser checks.
+- [ ] **Phase 7 — Release verification.** Local verification is complete. The production gate remains open for staging authentication and providers, deployment smoke tests, and asset rights.
+
+### Phase 2 verification
+
+- Node 22.18.0 and npm clean install with strict peer checks passed. Five pinned animation packages added 56 lockfile entries without changing any existing locked version. React and React DOM resolve to one version. Vite 7, Tailwind 3.4 and TypeScript 5.7 remain in use.
+- Lint, TypeScript checks, seven Vitest tests, and the production build passed. The new tests verify native field and button behavior, status text, and tab activation, roving focus, and ARIA associations.
+- Headless Chromium exercised all existing routes against real FastAPI and an isolated temporary PostgreSQL demo database. Verified protected return, text validation and creation, all five detail tabs, cancellation, dashboard search/filter/delete, settings, sign-out, and 360 px detail width. The smoke API exercised the current queue and UI contracts. Live Supabase and worker execution were outside this gate. The temporary server and database were stopped.
+- Browser checks verified both font faces, the keyboard focus ring, and static controls under reduced motion. Sampled design token text contrast was 7.79:1 or higher. The reference used its working poster with no canvas on a 360 px viewport and a reduced-motion desktop viewport.
+
+### Bundle measurements
+
+Figures are JavaScript and CSS bytes from equivalent Vite production builds. Gzip is calculated per file. First-load route totals include the SPA entry and each route’s static JavaScript dependencies. Fonts, public assets, and HTML are outside these figures.
+
+| Output | Pre-Phase 2 raw / gzip | Phase 2 raw / gzip |
+| --- | ---: | ---: |
+| Shared JavaScript entry | 311,024 / 95,797 | 273,587 / 87,242 |
+| Landing route JavaScript | 311,024 / 95,797 | 277,830 / 88,924 |
+| Login route JavaScript | 311,024 / 95,797 | 277,914 / 88,754 |
+| Largest first-load route JavaScript (investigation detail) | 311,024 / 95,797 | 292,097 / 93,074 |
+| All emitted JavaScript | 311,024 / 95,797 | 314,389 / 101,223 |
+| Shared CSS | 16,494 / 3,708 | 24,254 / 5,132 |
+
+The reference prototype’s existing lens chunk is 935,744 bytes raw. Phase 3 adds its renderer and therefore requires new bundle measurements. Verify module isolation in that build, including the transitive `stats-gl` dependency’s separate Three.js copy. Asset and component provenance and any social-provider configuration remain open as recorded in ADR-007.
+
+### Phase 3 verification
+
+- The live-mode landing was compared with the approved prototype in Chromium at 360, 768, and 1440 px. Hero, lens, headline, header, and primary CTA bounds matched at all three widths. Supporting copy and the AI chapter describe the existing workflow. The privacy and limitations notice sits below the closing CTA. The fixture banner remains visible in demo mode, and the dashboard link appears for signed-in visitors.
+- An isolated real demo API and Chromium verified signed-out CTA handoff through login, signed-in dashboard and investigation links, the mobile menu and Escape focus, section navigation and browser Back, audio opt-in and release, and Lenis cleanup. The lens poster was verified for mobile, reduced motion, data saver, unavailable WebGL, and context loss.
+- Lint, typecheck, eight regression tests, and the production build passed. The original lens poster, favicon, and shader match the reference by SHA-256. The temporary browser and test API processes were stopped.
+- Rollup output isolates the renderer and scroll effects in two lazy landing chunks. The browser requested neither on fresh login and workspace routes. The lens remains roughly 256 kB gzip and triggers Vite’s size advisory. The scroll chunk is roughly 52 kB gzip. The emitted bundle excludes `stats-gl` and its second Three.js copy.
+- Confirm third-party provenance before production redistribution as recorded in ADR-007. Phase 4 requires separate approval.
+
+### Phase 4 verification
+
+- Ported the Vesper glass card, responsive scene, ribbon background, password visibility, and form transitions to `/login`. The shorter live card reflects the removal of trial, social-provider, and Remember me controls. Compared the built interface against the approved reference at 360, 768, and 1440 px.
+- Lint, typecheck, production build, and all 26 regression tests passed. The 18 added tests use a mocked Supabase SDK and API for auth scenarios and verify redirect and public configuration rules. A build configured with a synthetic secret key failed without printing the value.
+- Chromium exercised the actual bundled Supabase SDK with local mocked HTTP responses. Separately, the explicit demo build authenticated against the existing FastAPI API and an isolated temporary PostgreSQL database. The browser fetched neither landing animation chunk on login or the protected workspace.
+- A real staging Supabase project, disposable account, and working email inbox were unavailable. Live sign-in, registration, confirmation delivery, recovery delivery and update, restore, refresh, and sign-out remain unverified against Supabase. No social provider has been enabled.
+- For direct frontend development with the demo API, set `VITE_APP_MODE=demo`. Live builds require the matching Supabase project URL and browser publishable or legacy anon key. Configure the staging project’s redirect allowlist for the exact frontend-origin `/login` and `/login?intent=recovery` destinations before exercising real email delivery and callbacks. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls)
+
+### Phase 5 verification
+
+- Modernized the authenticated shell, dashboard, submission form, and settings with Phase 2 primitives. The shell provides responsive navigation, active states, visible focus, a skip link, and reduced-motion support. The investigation detail component retains its existing light surfaces inside the dark shell.
+- Lint, TypeScript, production build, and 33 frontend tests passed. Seven new workspace tests use a mocked API for stale responses, loading and error handling, search/filter behavior, deletion, keyboard tabs, duplicate submission prevention, retry keys, upload reuse, and settings.
+- Chromium with a real isolated FastAPI and PostgreSQL demo environment verified text, URL, and image job creation, rejection of a malformed image, dashboard search/filter/open/delete, detail loading and cancellation, account settings, and sign-out. Checked 360 and 1440 px layouts, keyboard tab selection and focus, and absence of landing animation requests. The isolated run used a higher rate limit to allow rapid consecutive workflows. Test processes exited.
+- The prior 26 tests passed and the emitted landing and login styles and Vesper ribbon were byte-identical to Phase 4. Backend, API contract, and investigation detail files were outside the Phase 5 diff.
+- Live Supabase staging remains pending from Phase 4. The Phase 5 browser run exercised queue creation and cancellation. It did not run worker processing or live providers.
+
+### Phase 6 verification
+
+- Restyled the investigation header, progress history, five tab panels, and clarification and cancellation controls with the shared dark workspace design. Kept the persisted claim associations, verification status, uncertainty, timeline qualifications, methodology, limitations, and demo disclosures. The API does not expose a numeric verdict confidence.
+- Lint, TypeScript, production build, and all 48 frontend tests passed. Fifteen new mocked-API tests cover all lifecycle states, evidence and timeline, keyboard tab navigation, recoverable errors, clarification and cancellation, serial polling, stale requests, preview cleanup, and HTML and PDF downloads.
+- Four existing backend integration tests passed against isolated PostgreSQL in explicit demo mode. They exercised real worker and MCP workflows for a URL case, timeline and both exports, an image case and OCR, LangGraph human review and resume, and cross-tenant isolation.
+- Chromium verified the detail at 360 and 1440 px with reduced motion against the isolated demo API. It opened claims, evidence, and timeline, downloaded and checked both authenticated report formats, opened a protected image, canceled a queued case, submitted clarification to requeue a review case, and changed tabs by keyboard. The workspace requested no landing animation chunks. The test API, database, and browser were stopped.
+- The production build emits a separate investigation detail chunk of 20.50 kB JavaScript and 2.08 kB CSS before gzip. No dependencies, backend files, or database schema changes were required. The previously documented landing lens advisory remains.
+- The local gate uses fixture sources and demo accounts. Live Supabase staging verification and live provider workflows remain open.
+
+### Phase 7 release verification
+
+**Verdict: NOT READY for production.** Local functional, visual, and build checks passed. Supabase email delivery and callbacks, live provider completion, and deployed API connectivity require staging. Docker and Nginx executables were unavailable. Render and Compose YAML parsed and their frontend routing and build settings passed static review. The npm advisory endpoint was unreachable and the offline clean install was missing a cached package. Re-run the locked clean install and production dependency audit with registry access. Public redistribution also requires clearing the prototype asset provenance in ADR-007.
+
+- Frontend lint, TypeScript, both production build configurations, and all 48 Vitest tests passed. The auth, workspace, and detail tests mock the SDK or API as applicable. The browser used the actual Supabase SDK with mocked HTTP for sign-in, signup, confirmation, recovery across reload, password update, session restoration and refresh, and sign-out.
+- All 36 existing backend regression tests passed in explicit demo/test mode with isolated PostgreSQL and offline model caches. They cover the worker, LangGraph, retrieval, MCP, reports, and security and resilience paths. An additional FastAPI check using settings overrides verified the real demo endpoint returns 404 in live mode and production.
+- Chromium checked all six routes at 360, 768, and 1440 px, including protected deep links and reloads through a local SPA fallback. The isolated demo API browser runs verified creation and upload validation, history and deletion, case panels, review and requeue, cancellation, protected images, both report downloads, and sign-out. Keyboard navigation, visible focus, reduced motion, poster fallbacks, and audio and scroll cleanup passed targeted checks. These runs did not exercise a screen reader or a deployed origin.
+- Landing hero, lens, title, CTA and navigation geometry matched the reference. The desktop footer differed by less than one CSS pixel. The Vesper layout retains the glass and ribbons. The shorter card reflects the removal of prototype trial, social sign-in and Remember me controls. No Phase 7 page redesign was needed.
+- The Git review found no backend, schema, dependency, or route changes in Phase 7. A frontend Docker ignore file excludes host dependencies, generated build output and local environment files from the image build context. The production distribution now includes notices for the emitted third-party packages and retains the two font notices and GSAP banners. The standalone prototype remained read-only.
+
+#### Production bundle comparison
+
+JavaScript bytes are measured before compression and with per-file gzip. Route totals include the shared entry and static JavaScript imports. Landing totals exclude deferred optics and scroll chunks. The like-for-like build omits Supabase configuration, as did the recorded original baseline. The configured measurement uses placeholder public endpoints and a synthetic publishable key.
+
+| Output | Original raw / gzip | Phase 7 like-for-like raw / gzip | Phase 7 configured raw / gzip |
+| --- | ---: | ---: | ---: |
+| Shared JavaScript | 311,024 / 95,797 | 281,187 / 89,650 | 511,773 / 150,335 |
+| Landing initial JavaScript | 311,024 / 95,797 | 294,339 / 95,079 | 524,925 / 155,766 |
+| Login initial JavaScript | 311,024 / 95,797 | 298,102 / 95,820 | 528,688 / 156,505 |
+| Detail initial JavaScript | 311,024 / 95,797 | 303,385 / 97,619 | 533,971 / 158,303 |
+| All emitted JavaScript | 311,024 / 95,797 | 1,440,225 / 423,240 | 1,670,811 / 483,929 |
+| All emitted CSS | 16,494 / 3,708 | 51,705 / 14,476 | 51,705 / 14,476 |
+
+The configured shared entry includes the Supabase SDK used for session restoration. The separate landing-only lens and scroll chunks are about 256 and 53 kB gzip. The lens and configured entry trigger Vite's size advisory. The module graph and clean browser route loads confirmed the animation chunks stay out of login and workspace. The build excludes the unused `stats-gl` branch and its second Three.js copy.
+
+#### Manual deployment and rollback
+
+1. Clear the rights questions, run `npm ci`, `npm audit --omit=dev` and the release checks on a network-enabled build host, and retain the last known-good frontend artifact, immutable commit or container tag and matching public build settings.
+2. Configure the Render static frontend to build with `VITE_APP_MODE=live`, `VITE_API_BASE_URL` pointing at the HTTPS API origin, and matching `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Docker/Nginx can leave `VITE_API_BASE_URL` empty for same-origin `/api/` proxying. Preserve the SPA fallback to `index.html`. Use the existing backend deployment settings in `render.yaml`, set `FRONTEND_ORIGIN` to the exact frontend origin, and keep database, storage, MCP and provider secrets on their server services. [Render SPA rewrites](https://render.com/docs/redirects-rewrites)
+3. Set the Supabase Site URL and allowlist the exact frontend-origin `/login` and `/login?intent=recovery` URLs. Configure production SMTP and test both email deliveries with a disposable staging account. Smoke test token refresh, protected reloads, cross-origin API connectivity, completed live investigations, authenticated downloads, and sign-out. Run Compose build/up and direct-route smoke checks where Docker is available. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
+4. Roll back the frontend to the retained artifact or rebuild the retained commit with its matching configuration. Restore the previous static version or switch Nginx to the retained image tag, then verify the root, protected deep link, auth, and API health. The frontend rollout introduces no database migration, so this rollback leaves current backend services and data in place.

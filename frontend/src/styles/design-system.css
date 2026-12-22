@@ -1,0 +1,195 @@
+:where([data-verilens-route], [data-verilens-theme]) {
+  .vl-button, .vl-input, .vl-card, .vl-panel, .vl-tab, .vl-badge, .vl-loading {
+    font-family: var(--vl-font-body);
+  }
+
+  .vl-button, .vl-input, .vl-tab {
+    min-block-size: var(--vl-control-height);
+    border: 1px solid var(--vl-control-border);
+    border-radius: var(--vl-radius-control);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    transition: color var(--vl-motion-time) var(--vl-motion-ease),
+      background-color var(--vl-motion-time) var(--vl-motion-ease),
+      border-color var(--vl-motion-time) var(--vl-motion-ease);
+  }
+
+  :is(.vl-button, .vl-input, .vl-tab, .vl-tab-panel):focus-visible {
+    outline: 2px solid var(--vl-focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--vl-focus-offset);
+  }
+
+  .vl-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-2) var(--vl-space-4);
+    background: var(--vl-surface);
+    color: var(--vl-text);
+    font-weight: 600;
+    text-align: center;
+  }
+
+  .vl-button[data-variant='primary'] {
+    background: var(--vl-accent);
+    border-color: var(--vl-accent);
+    color: var(--vl-on-accent);
+  }
+
+  .vl-button[data-variant='danger'] {
+    background: var(--vl-danger-surface);
+    color: var(--vl-danger-text);
+  }
+
+  @media (hover: hover) {
+    .vl-button:not(:disabled):hover, .vl-tab:not([aria-selected='true']):hover {
+      background-color: var(--vl-surface-raised);
+      border-color: var(--vl-accent);
+    }
+
+    .vl-button[data-variant='primary']:not(:disabled):hover {
+      background-color: var(--vl-accent-hover);
+    }
+  }
+
+  .vl-button:disabled, .vl-input:disabled {
+    cursor: not-allowed;
+    opacity: .65;
+  }
+
+  .vl-input {
+    inline-size: 100%;
+    min-inline-size: 0;
+    padding: var(--vl-space-2) var(--vl-space-3);
+    background: var(--vl-graphite);
+    color: var(--vl-text);
+    color-scheme: dark;
+  }
+
+  .vl-input::placeholder {
+    color: var(--vl-muted);
+    opacity: 1;
+  }
+
+  .vl-input[aria-invalid='true'] {
+    border-color: var(--vl-danger-text);
+  }
+
+  .vl-card, .vl-panel {
+    min-inline-size: 0;
+    padding: var(--vl-space-4);
+    border: 1px solid var(--vl-border);
+    border-radius: var(--vl-radius-card);
+    background: var(--vl-surface);
+    color: var(--vl-text);
+  }
+
+  .vl-panel {
+    padding: clamp(var(--vl-space-4), 3vw, var(--vl-space-6));
+    border-radius: var(--vl-radius-panel);
+    background: var(--vl-graphite);
+  }
+
+  .vl-panel[data-glass] {
+    background: linear-gradient(155deg, #1a2431f5, #10151cf0);
+  }
+
+  .vl-tablist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--vl-space-2);
+    margin-block-end: var(--vl-space-4);
+  }
+
+  .vl-tab {
+    padding: var(--vl-space-2) var(--vl-space-3);
+    background: var(--vl-graphite);
+    color: var(--vl-muted);
+    font-weight: 550;
+  }
+
+  .vl-tab[aria-selected='true'] {
+    border-color: var(--vl-accent);
+    background: var(--vl-info-surface);
+    color: var(--vl-accent-hover);
+  }
+
+  .vl-badge {
+    --vl-badge-text: var(--vl-neutral-text);
+    --vl-badge-surface: var(--vl-neutral-surface);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-1);
+    border-radius: var(--vl-radius-pill);
+    padding: var(--vl-space-1) var(--vl-space-2);
+    background: var(--vl-badge-surface);
+    color: var(--vl-badge-text);
+    font-size: .75rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .vl-badge[data-tone='info'] {
+    --vl-badge-text: var(--vl-info-text);
+    --vl-badge-surface: var(--vl-info-surface);
+  }
+
+  .vl-badge[data-tone='success'] {
+    --vl-badge-text: var(--vl-success-text);
+    --vl-badge-surface: var(--vl-success-surface);
+  }
+
+  .vl-badge[data-tone='warning'] {
+    --vl-badge-text: var(--vl-warning-text);
+    --vl-badge-surface: var(--vl-warning-surface);
+  }
+
+  .vl-badge[data-tone='danger'] {
+    --vl-badge-text: var(--vl-danger-text);
+    --vl-badge-surface: var(--vl-danger-surface);
+  }
+
+  .vl-loading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--vl-space-2);
+    padding: var(--vl-space-2) var(--vl-space-3);
+    border-radius: var(--vl-radius-control);
+    background: var(--vl-graphite);
+    color: var(--vl-text);
+    font-size: .875rem;
+  }
+
+  .vl-loading-indicator {
+    inline-size: 1em;
+    block-size: 1em;
+    flex: none;
+    border-radius: 50%;
+    border: 2px solid var(--vl-control-border);
+    border-block-start-color: var(--vl-accent);
+    animation: vl-spin .9s linear infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vl-button, .vl-input, .vl-tab {
+      transition: none;
+    }
+
+    .vl-loading-indicator {
+      animation: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .vl-tab[aria-selected='true'], .vl-badge {
+      outline: 1px solid currentColor;
+      outline-offset: -2px;
+    }
+  }
+}
+
+@keyframes vl-spin {
+  to { transform: rotate(1turn); }
+}
