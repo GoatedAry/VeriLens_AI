@@ -32,4 +32,6 @@ def get_admin_metrics(
         status_counts=metrics["status_counts"],
         total_jobs=metrics["total_jobs"],
         active_jobs=metrics["active_jobs"],
+        pending_artifact_purges=metrics["pending_artifact_purges"],
+        failed_artifact_purges=metrics["failed_artifact_purges"],
     )

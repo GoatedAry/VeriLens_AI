@@ -21,6 +21,7 @@ from app.models.entities import (
     Evidence,
     ImageAnalysis,
     Investigation,
+    InvestigationJob,
     Report,
     Verdict,
 )
@@ -123,6 +124,18 @@ async def retrieve_investigation(investigation_id: str) -> dict[str, Any]:
                 trace_id=scope.trace_id,
                 started_at=started,
             )
+        job = db.scalar(
+            select(InvestigationJob).where(InvestigationJob.investigation_id == inv_uuid)
+        )
+        if inv.status == InvestigationStatus.CANCELED.value or (
+            job is not None and job.cancel_requested
+        ):
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation canceled; refusing to generate report.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
         return ok_result(
             data={
                 "investigation_id": str(inv.id),
@@ -189,10 +202,32 @@ async def save_verified_evidence(
                 trace_id=scope.trace_id,
                 started_at=started,
             )
+        job = db.scalar(
+            select(InvestigationJob).where(InvestigationJob.investigation_id == inv_uuid)
+        )
+        if inv.status == InvestigationStatus.CANCELED.value or (
+            job is not None and job.cancel_requested
+        ):
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation canceled; refusing to generate report.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
         if inv.status not in {InvestigationStatus.RUNNING.value, InvestigationStatus.PARTIAL.value}:
             return error_result(
                 code="untrusted_lifecycle_state",
                 message="Verified findings may only be saved during active workflow execution.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+        job = db.scalar(
+            select(InvestigationJob).where(InvestigationJob.investigation_id == inv_uuid)
+        )
+        if job is not None and job.cancel_requested:
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation canceled; refusing to persist verified findings.",
                 trace_id=scope.trace_id,
                 started_at=started,
             )
@@ -343,6 +378,18 @@ async def generate_report(
             return error_result(
                 code="investigation_not_found",
                 message="Investigation not found in caller scope.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+        job = db.scalar(
+            select(InvestigationJob).where(InvestigationJob.investigation_id == inv_uuid)
+        )
+        if inv.status == InvestigationStatus.CANCELED.value or (
+            job is not None and job.cancel_requested
+        ):
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation canceled; refusing to generate report.",
                 trace_id=scope.trace_id,
                 started_at=started,
             )

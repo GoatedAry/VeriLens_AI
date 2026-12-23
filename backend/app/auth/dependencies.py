@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import AuthVerificationError, verify_bearer_token
@@ -55,8 +56,14 @@ def get_current_user(
             role=UserRole.USER.value,
         )
         db.add(profile)
-        db.commit()
-        db.refresh(profile)
+        try:
+            db.commit()
+            db.refresh(profile)
+        except IntegrityError:
+            db.rollback()
+            profile = db.get(Profile, claims.user_id)
+            if profile is None:
+                raise
 
     try:
         role = UserRole(profile.role)

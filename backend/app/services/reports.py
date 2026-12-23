@@ -5,8 +5,10 @@ from __future__ import annotations
 import html
 import io
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 from uuid import UUID
 from xml.sax.saxutils import escape as xml_escape
 
@@ -15,16 +17,31 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-from sqlalchemy import text
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.db import get_engine
+from app.models.entities import ArtifactPurgeTask
 
 logger = logging.getLogger(__name__)
 
 
 def _esc(val: Any) -> str:
     return html.escape(str(val if val is not None else ""), quote=True)
+
+
+def _safe_report_url(val: Any) -> str | None:
+    """Return URL only if scheme is http/https without embedded credentials."""
+    raw = str(val or "").strip()
+    if not raw:
+        return None
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    return raw
 
 
 def render_report_html(report: dict[str, Any]) -> str:
@@ -44,9 +61,9 @@ def render_report_html(report: dict[str, Any]) -> str:
             f"({_esc(ev.get('origin_group'))}, {_esc(ev.get('locator'))}): "
             f"<blockquote>{_esc(ev.get('passage'))}</blockquote>"
             + (
-                f'<a href="{_esc(ev.get("canonical_url"))}" target="_blank" '
-                f'rel="noopener noreferrer">{_esc(ev.get("canonical_url"))}</a>'
-                if ev.get("canonical_url")
+                f'<a href="{_esc(_safe_report_url(ev.get("canonical_url")))}" target="_blank" '
+                f'rel="noopener noreferrer">{_esc(_safe_report_url(ev.get("canonical_url")))}</a>'
+                if _safe_report_url(ev.get("canonical_url"))
                 else ""
             )
             + "</li>"
@@ -219,39 +236,209 @@ def render_report_pdf(report: dict[str, Any]) -> bytes:
     return buf.getvalue()
 
 
-def purge_investigation_artifacts(investigation_id: UUID, settings: Settings) -> None:
-    """Purge derived Chroma vector collection and LangGraph checkpoint rows for an investigation."""
+def _build_chroma_client(settings: Settings) -> chromadb.api.ClientAPI | None:
+    if settings.chroma_mode == "http" and settings.chroma_endpoint:
+        raw_ep = settings.chroma_endpoint
+        parsed = urlparse(raw_ep if "://" in raw_ep else f"http://{raw_ep}")
+        host = parsed.hostname or "localhost"
+        port = parsed.port or (443 if parsed.scheme == "https" else 8000)
+        return chromadb.HttpClient(host=host, port=port, ssl=(parsed.scheme == "https"))
+    chroma_dir = Path(settings.local_chroma_dir).resolve()
+    if chroma_dir.exists():
+        return chromadb.PersistentClient(path=str(chroma_dir))
+    return None
+
+
+def purge_chroma_collection(
+    investigation_id: UUID,
+    settings: Settings,
+    *,
+    is_worker: bool = False,
+) -> tuple[bool, str | None]:
+    """Delete only the target investigation's derived ChromaDB collection."""
+    if settings.chroma_mode == "local" and not is_worker:
+        if settings.chroma_purge_via_worker:
+            return False, "deferred_to_worker"
+        if (
+            settings.app_env == "production"
+            and not Path(settings.local_chroma_dir).resolve().exists()
+        ):
+            return False, "deferred_to_worker"
+
     col_name = f"inv_{investigation_id.hex}"
     try:
-        if settings.chroma_mode == "http" and settings.chroma_endpoint:
-            host_port = settings.chroma_endpoint.replace("http://", "").replace("https://", "")
-            host, _, port_str = host_port.partition(":")
-            client = chromadb.HttpClient(host=host, port=int(port_str or 8000))
-        else:
-            chroma_dir = Path(settings.local_chroma_dir).resolve()
-            if chroma_dir.exists():
-                client = chromadb.PersistentClient(path=str(chroma_dir))
-            else:
-                client = None  # type: ignore[assignment]
-        if client is not None:
-            existing = [c.name for c in client.list_collections()]
-            if col_name in existing:
-                client.delete_collection(name=col_name)
+        client = _build_chroma_client(settings)
+        if client is None:
+            return True, None
+        existing = [c.name for c in client.list_collections()]
+        if col_name in existing:
+            client.delete_collection(name=col_name)
+        return True, None
     except Exception as exc:
-        logger.warning("Chroma purge warning for %s: %s", investigation_id, exc)
+        err = f"chroma_purge_error:{type(exc).__name__}"
+        logger.warning("Chroma purge failure for %s: %s", investigation_id, err)
+        return False, err
 
+
+def purge_langgraph_checkpoints(
+    investigation_id: UUID, settings: Settings
+) -> tuple[bool, str | None]:
+    """Delete LangGraph checkpoint rows strictly for the target investigation thread."""
     thread_id = f"inv:{investigation_id}"
     try:
         engine = get_engine(settings)
         with engine.begin() as conn:
-            for tbl in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+            delete_stmts = (
+                ("checkpoint_writes", text("DELETE FROM checkpoint_writes WHERE thread_id = :tid")),
+                ("checkpoint_blobs", text("DELETE FROM checkpoint_blobs WHERE thread_id = :tid")),
+                ("checkpoints", text("DELETE FROM checkpoints WHERE thread_id = :tid")),
+            )
+            for tbl, del_stmt in delete_stmts:
                 exists = conn.execute(
                     text("SELECT to_regclass(:tbl)"), {"tbl": f"public.{tbl}"}
                 ).scalar()
                 if exists:
-                    conn.execute(
-                        text(f"DELETE FROM {tbl} WHERE thread_id = :tid"),  # noqa: S608
-                        {"tid": thread_id},
-                    )
+                    conn.execute(del_stmt, {"tid": thread_id})
+        return True, None
     except Exception as exc:
-        logger.warning("Checkpoint purge warning for %s: %s", investigation_id, exc)
+        err = f"checkpoint_purge_error:{type(exc).__name__}"
+        logger.warning("Checkpoint purge failure for %s: %s", investigation_id, err)
+        return False, err
+
+
+def purge_investigation_artifacts(
+    investigation_id: UUID,
+    settings: Settings,
+    *,
+    is_worker: bool = False,
+) -> dict[str, Any]:
+    """Purge derived Chroma vector collection and LangGraph checkpoint rows for an investigation."""
+    chroma_ok, chroma_err = purge_chroma_collection(
+        investigation_id, settings, is_worker=is_worker
+    )
+    cp_ok, cp_err = purge_langgraph_checkpoints(investigation_id, settings)
+    errors = [e for e in (chroma_err, cp_err) if e and e != "deferred_to_worker"]
+    return {
+        "chroma_purged": chroma_ok,
+        "checkpoints_purged": cp_ok,
+        "deferred_to_worker": chroma_err == "deferred_to_worker",
+        "errors": errors,
+    }
+
+
+def enqueue_artifact_purge(
+    db: Session,
+    investigation_id: UUID,
+    *,
+    defer_seconds: float = 0.0,
+) -> ArtifactPurgeTask:
+    """Create a durable purge task row in the caller's active transaction."""
+    task = ArtifactPurgeTask(
+        investigation_id=investigation_id,
+        chroma_collection=f"inv_{investigation_id.hex}",
+        thread_id=f"inv:{investigation_id}",
+        status="pending",
+        next_attempt_at=datetime.now(UTC) + timedelta(seconds=max(0.0, defer_seconds)),
+    )
+    db.add(task)
+    db.flush()
+    return task
+
+
+def execute_artifact_purge_task(
+    db: Session,
+    task: ArtifactPurgeTask,
+    settings: Settings,
+    *,
+    is_worker: bool = False,
+) -> bool:
+    """Execute one purge task, recording completion or scheduling a retry on failure."""
+    now = datetime.now(UTC)
+    errors: list[str] = []
+    deferred = False
+
+    if not task.chroma_purged:
+        chroma_ok, chroma_err = purge_chroma_collection(
+            task.investigation_id, settings, is_worker=is_worker
+        )
+        if chroma_ok:
+            task.chroma_purged = True
+        elif chroma_err == "deferred_to_worker":
+            deferred = True
+        elif chroma_err:
+            errors.append(chroma_err)
+
+    if not task.checkpoints_purged:
+        cp_ok, cp_err = purge_langgraph_checkpoints(task.investigation_id, settings)
+        if cp_ok:
+            task.checkpoints_purged = True
+        elif cp_err:
+            errors.append(cp_err)
+
+    if task.chroma_purged and task.checkpoints_purged:
+        task.status = "completed"
+        task.last_error = None
+        task.completed_at = now
+        db.commit()
+        return True
+
+    if errors:
+        task.attempts += 1
+        task.last_error = "; ".join(errors)[:500]
+        if task.attempts >= task.max_attempts:
+            task.status = "failed"
+            logger.error(
+                "Artifact purge permanently failed for %s after %d attempts: %s",
+                task.investigation_id,
+                task.attempts,
+                task.last_error,
+            )
+        else:
+            backoff_seconds = min(300, (2 ** task.attempts) * 5)
+            task.status = "pending"
+            task.next_attempt_at = now + timedelta(seconds=backoff_seconds)
+    elif deferred:
+        task.status = "pending"
+        task.next_attempt_at = now
+
+    db.commit()
+    return False
+
+
+def drain_pending_artifact_purges(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    *,
+    limit: int = 20,
+    force_investigation_id: UUID | None = None,
+) -> int:
+    """Worker loop step draining one locked purge task per transaction."""
+    processed = 0
+    seen_ids: set[UUID] = set()
+    for _ in range(max(1, limit)):
+        now = datetime.now(UTC)
+        with session_factory() as db:
+            due_filter = ArtifactPurgeTask.next_attempt_at <= now
+            if force_investigation_id is not None:
+                due_filter = due_filter | (
+                    ArtifactPurgeTask.investigation_id == force_investigation_id
+                )
+            stmt = (
+                select(ArtifactPurgeTask)
+                .where(
+                    ArtifactPurgeTask.status == "pending",
+                    due_filter,
+                )
+                .order_by(ArtifactPurgeTask.created_at.asc())
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            )
+            if seen_ids:
+                stmt = stmt.where(ArtifactPurgeTask.id.not_in(seen_ids))
+            task = db.scalar(stmt)
+            if task is None:
+                break
+            seen_ids.add(task.id)
+            execute_artifact_purge_task(db, task, settings, is_worker=True)
+            processed += 1
+    return processed

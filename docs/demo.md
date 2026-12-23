@@ -25,7 +25,7 @@ Start the FastAPI backend, durable worker, and Vite frontend:
 ```powershell
 backend\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 127.0.0.1 --port 8000
 backend\.venv\Scripts\python.exe -m app.worker
-cd frontend; npm run dev
+cd frontend; $env:VITE_APP_MODE = "demo"; npm run dev
 ```
 
 ## Demo Walkthrough (`APP_MODE=demo`)

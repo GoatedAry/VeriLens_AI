@@ -46,7 +46,8 @@ from app.services.jobs import (
     ResourceNotFoundError,
 )
 from app.services.reports import (
-    purge_investigation_artifacts,
+    enqueue_artifact_purge,
+    execute_artifact_purge_task,
     render_report_html,
     render_report_pdf,
 )
@@ -525,7 +526,7 @@ def delete_investigation(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> Response:
-    """Cancel active work if needed and purge investigation records."""
+    """Cancel active work, record a durable purge task, and delete investigation records."""
     repo = InvestigationRepository(db)
     inv = repo.get_investigation(investigation_id, user.user_id)
     if inv is None:
@@ -533,12 +534,35 @@ def delete_investigation(
             status_code=status.HTTP_404_NOT_FOUND, detail="Investigation not found."
         )
 
-    if inv.status in {InvestigationStatus.QUEUED.value, InvestigationStatus.RUNNING.value}:
+    if inv.status in {
+        InvestigationStatus.QUEUED.value,
+        InvestigationStatus.RUNNING.value,
+        InvestigationStatus.NEEDS_REVIEW.value,
+    }:
         JobService(db, settings).request_cancel(inv.id, user.user_id)
         inv = repo.get_investigation(investigation_id, user.user_id)
         if inv is None:
             return Response(status_code=status.HTTP_204_NO_CONTENT)
+    was_running = inv.status == InvestigationStatus.RUNNING.value
 
-    purge_investigation_artifacts(inv.id, settings)
+    # Atomically enqueue durable artifact purge in the same transaction as DB deletion.
+    # For running jobs, defer other workers' sweep so the owning worker finishes/stops first
+    # (the owning worker sweeps immediately in its finally block).
+    defer_secs = max(
+        settings.http_fetch_timeout_seconds,
+        settings.llm_timeout_seconds,
+        settings.mcp_tool_timeout_seconds,
+        settings.resolved_mcp_web_fetch_timeout_seconds,
+        60.0,
+    )
+    purge_task = enqueue_artifact_purge(
+        db, inv.id, defer_seconds=defer_secs if was_running else 0.0
+    )
     repo.delete_investigation(inv)
+
+    # For non-running investigations, attempt immediate cleanup when this host owns Chroma.
+    # Active investigations are swept by the worker after in-flight nodes exit.
+    if not was_running:
+        execute_artifact_purge_task(db, purge_task, settings, is_worker=False)
+
     return Response(status_code=status.HTTP_204_NO_CONTENT)

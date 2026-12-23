@@ -209,6 +209,17 @@ async def detect_synthetic_image(image_id: str) -> dict[str, Any]:
             started_at=started,
         )
 
+    experimental = bool(pred.get("experimental", True))
+    cal_status = str(pred.get("calibration_status") or "unvalidated")
+    limitations = [
+        "Synthetic-image detection scores are probabilistic signals, "
+        "not definitive proof of authenticity or manipulation."
+    ]
+    if experimental:
+        limitations.append(
+            "Model and threshold are experimental and unvalidated on a held-out "
+            "real-vs-synthetic image benchmark; interpret scores with high caution."
+        )
     return ok_result(
         data={
             "image_id": str(upload.id),
@@ -217,11 +228,16 @@ async def detect_synthetic_image(image_id: str) -> dict[str, Any]:
             "score": pred["score"],
             "label": pred["label"],
             "probabilities": pred["probabilities"],
-            "limitations": [
-                "Synthetic-image detection scores are probabilistic signals, "
-                "not definitive proof of manipulation."
-            ],
+            "calibrated": bool(pred.get("calibrated", False)),
+            "experimental": experimental,
+            "calibration_status": cal_status,
+            "limitations": limitations,
         },
+        warnings=(
+            ["Synthetic-image classifier output is experimental and unvalidated."]
+            if experimental
+            else []
+        ),
         trace_id=scope.trace_id,
         started_at=started,
     )

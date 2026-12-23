@@ -44,6 +44,8 @@ services:
         generateValue: true
       - key: DEMO_AUTH_SECRET
         generateValue: true
+      - key: CHROMA_PURGE_VIA_WORKER
+        value: "true"
 
   - type: worker
     name: verilens-worker-and-mcp
@@ -91,6 +93,11 @@ services:
           type: web
           name: verilens-api
           envVarKey: MCP_INTERNAL_AUTH_SECRET
+      - key: DEMO_AUTH_SECRET
+        fromService:
+          type: web
+          name: verilens-api
+          envVarKey: DEMO_AUTH_SECRET
 
   - type: web
     name: verilens-frontend

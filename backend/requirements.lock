@@ -482,7 +482,7 @@ pyjwt==2.15.1
     # via
     #   verilens-backend (backend/pyproject.toml)
     #   mcp
-pypdf==6.21.4
+pypdf==7.4.2
     # via verilens-backend (backend/pyproject.toml)
 pypika==0.51.1
     # via chromadb

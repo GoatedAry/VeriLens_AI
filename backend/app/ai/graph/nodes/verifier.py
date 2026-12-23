@@ -11,6 +11,36 @@ from app.models.entities import Investigation
 from app.schemas.common import VerdictLabel
 from app.services.jobs import append_event
 
+MIN_VERIFIER_RELEVANCE = 0.25
+MIN_VERIFIER_NLI_PROB = 0.55
+MIN_PARTIAL_SUPPORT_PROB = 0.60
+
+
+def _independent_source_count(
+    evidence_ids: list[str], ev_by_id: dict[str, dict[str, Any]]
+) -> int:
+    """Count independent corroborating sources by both origin_group and normalized content hash."""
+    origin_groups: set[str] = set()
+    content_keys: set[str] = set()
+    for eid in evidence_ids:
+        ev = ev_by_id[eid]
+        origin_groups.add(str(ev.get("origin_group") or "unknown").strip().lower())
+        c_hash = str(ev.get("content_hash") or "").strip()
+        if not c_hash:
+            passage = " ".join(str(ev.get("passage") or "").lower().split())
+            c_hash = passage[:200] if passage else eid
+        content_keys.add(c_hash)
+    return min(len(origin_groups), len(content_keys))
+
+
+def _top_prob(probs: Any) -> float | None:
+    if isinstance(probs, dict) and probs:
+        try:
+            return max(float(v) for v in probs.values())
+        except (TypeError, ValueError):
+            return None
+    return None
+
 
 async def verifier_node(
     state: InvestigationState, *, ctx: GraphRuntimeContext
@@ -58,21 +88,49 @@ async def verifier_node(
         supporting_ids: list[str] = []
         contradictory_ids: list[str] = []
         context_ids: list[str] = []
+        aux_support_ids: set[str] = set()
         links: list[dict[str, Any]] = []
+        low_confidence_abstain = False
 
         for a in valid_assessments:
             ev_id = str(a["evidence_id"])
             stance = str(a.get("stance") or "neutral")
             nli_info = nli_map.get(ev_id, {})
-            nli_label = str(nli_info.get("label") or "neutral")
+            nli_label = str(nli_info.get("label") or "")
+            nli_top_prob = _top_prob(nli_info.get("probabilities"))
+            ps_score = nli_info.get("partial_support_score")
+            sem_score = nli_info.get("semantic_score")
             rel = float(a.get("relevance") or 0.0)
+            eff_rel = min(rel, float(sem_score)) if sem_score is not None else rel
 
-            # Enforce NLI consistency: a passage classified as contradiction cannot be supporting
+            # Symmetric NLI consistency & confidence gating against owned evidence.
             if stance == "supports" and nli_label == "contradiction":
                 stance = "contradicts"
-            if stance == "supports" and rel >= 0.20:
+            elif stance == "contradicts" and nli_label == "entailment":
+                stance = "context"
+            elif stance in {"supports", "contradicts"} and nli_label == "neutral":
+                has_aux_support = (
+                    stance == "supports"
+                    and ps_score is not None
+                    and float(ps_score) >= MIN_PARTIAL_SUPPORT_PROB
+                )
+                if has_aux_support:
+                    aux_support_ids.add(ev_id)
+                else:
+                    stance = "neutral"
+
+            if (
+                stance in {"supports", "contradicts"}
+                and nli_label in {"entailment", "contradiction"}
+                and nli_top_prob is not None
+                and nli_top_prob < MIN_VERIFIER_NLI_PROB
+            ):
+                stance = "neutral"
+                low_confidence_abstain = True
+
+            if stance == "supports" and eff_rel >= MIN_VERIFIER_RELEVANCE:
                 supporting_ids.append(ev_id)
-            elif stance == "contradicts" and rel >= 0.20:
+            elif stance == "contradicts" and eff_rel >= MIN_VERIFIER_RELEVANCE:
                 contradictory_ids.append(ev_id)
             else:
                 context_ids.append(ev_id)
@@ -88,12 +146,23 @@ async def verifier_node(
                 }
             )
 
-        sup_groups = {
-            str(ev_by_id[eid].get("origin_group") or "unknown") for eid in supporting_ids
-        }
-        con_groups = {
-            str(ev_by_id[eid].get("origin_group") or "unknown") for eid in contradictory_ids
-        }
+        # Deduplicate IDs while preserving order
+        supporting_ids = list(dict.fromkeys(supporting_ids))
+        contradictory_ids = list(dict.fromkeys(contradictory_ids))
+        context_ids = list(dict.fromkeys(context_ids))
+        # Only retain auxiliary partial-support links when a direct contradiction survives.
+        if aux_support_ids and not contradictory_ids:
+            demoted = [eid for eid in supporting_ids if eid in aux_support_ids]
+            supporting_ids = [eid for eid in supporting_ids if eid not in aux_support_ids]
+            context_ids = list(dict.fromkeys([*context_ids, *demoted]))
+            for link in links:
+                if link["evidence_id"] in aux_support_ids and link["stance"] == "supports":
+                    link["stance"] = "neutral"
+
+        # Only honor context_conflicts when backed by at least one valid owned evidence record
+        valid_context_refs = bool(context_ids or contradictory_ids)
+        sup_indep = _independent_source_count(supporting_ids, ev_by_id)
+        con_indep = _independent_source_count(contradictory_ids, ev_by_id)
         limitations: list[str] = list(analysis.get("limitations", []))
         context_conflicts = list(analysis.get("context_conflicts", []))
 
@@ -101,7 +170,7 @@ async def verifier_node(
             label = VerdictLabel.INSUFFICIENT_EVIDENCE.value
             v_status = "verified_abstention"
             rationale = "Opinion or non-verifiable statement cannot be established factually."
-        elif context_conflicts and (context_ids or contradictory_ids):
+        elif context_conflicts and valid_context_refs:
             label = VerdictLabel.MISLEADING_CONTEXT.value
             v_status = "verified"
             rationale = str(
@@ -116,25 +185,27 @@ async def verifier_node(
                 analysis.get("rationale")
                 or "Retrieved evidence contains both supporting and contradicting records."
             )
-            if len(sup_groups) == 1 and len(con_groups) == 1:
-                limitations.append("Conflicting single-origin sources retrieved.")
+            if sup_indep <= 1 and con_indep <= 1:
+                limitations.append("Conflicting single-origin or duplicated sources retrieved.")
         elif contradictory_ids:
             label = VerdictLabel.CONTRADICTED.value
             v_status = "verified"
             rationale = str(
                 analysis.get("rationale") or "Directly relevant evidence contradicts the claim."
             )
-            if len(con_groups) == 1:
-                limitations.append("Contradiction rests on a single origin group.")
+            if con_indep <= 1:
+                limitations.append(
+                    "Contradiction rests on a single independent source (duplicates excluded)."
+                )
         elif supporting_ids:
             label = VerdictLabel.SUPPORTED.value
             v_status = "verified"
             rationale = str(
                 analysis.get("rationale") or "Retrieved evidence supports the claim."
             )
-            if len(sup_groups) == 1:
+            if sup_indep <= 1:
                 limitations.append(
-                    "Supported by a single origin group; independent multi-source "
+                    "Supported by a single independent source; independent multi-source "
                     "corroboration was not retrieved."
                 )
         else:
@@ -144,7 +215,11 @@ async def verifier_node(
                 "Insufficient relevant, verified evidence was retrieved to support or "
                 "refute the claim."
             )
-            if not limitations:
+            if low_confidence_abstain:
+                limitations.append(
+                    "Abstained because NLI confidence fell below the verification threshold."
+                )
+            elif not limitations:
                 limitations.append("No corroborating or refuting primary record verified.")
             has_unresolved_claim = True
 

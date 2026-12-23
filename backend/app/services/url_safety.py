@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import typing
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse, urlunparse
 
+import httpcore
 import httpx
 
 MAX_HTML_BYTES = 2 * 1024 * 1024  # 2 MB decoded limit per PRD §4.1
@@ -88,6 +90,16 @@ def normalize_and_validate_url(raw_url: str, *, allow_demo_local: bool = False) 
     ):
         raise UnsafeUrlError("Local hostnames are forbidden.")
 
+    # Reject obfuscated IPv4 literals (decimal, hex, octal, short forms) targeting forbidden ranges.
+    try:
+        packed_v4 = socket.inet_aton(host)
+    except OSError:
+        packed_v4 = None
+    if packed_v4 is not None:
+        v4_obj = ipaddress.IPv4Address(packed_v4)
+        if _is_forbidden_ip(v4_obj):
+            raise UnsafeUrlError(f"Target IP address {v4_obj} is not publicly routable.")
+
     return urlunparse(
         (
             scheme,
@@ -152,6 +164,90 @@ def assert_safe_public_url(raw_url: str, *, allow_demo_local: bool = False) -> s
     return normalized
 
 
+class _PinnedPublicNetworkBackend(httpcore.AsyncNetworkBackend):
+    """Network backend that connects strictly to validated public IPs (prevents DNS rebinding)."""
+
+    def __init__(self, inner: httpcore.AsyncNetworkBackend | None = None) -> None:
+        self._inner = inner or httpcore.AnyIOBackend()
+        self._pinned: dict[tuple[str, int], list[str]] = {}
+
+    def pin(self, host: str, port: int, ips: list[str]) -> None:
+        """Record pre-validated public IP literals for a (hostname, port) target."""
+        validated: list[str] = []
+        for ip_str in ips:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if _is_forbidden_ip(ip_obj):
+                raise UnsafeUrlError(f"Pinned IP address {ip_obj} is not publicly routable.")
+            validated.append(str(ip_obj))
+        if not validated:
+            raise UnsafeUrlError(f"No validated public IPs available for '{host}'.")
+        self._pinned[(host.lower().rstrip("."), port)] = validated
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: typing.Iterable[typing.Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        if port not in ALLOWED_PORTS:
+            raise UnsafeUrlError(f"Port {port} is not permitted.")
+        norm_host = host.lower().rstrip(".")
+        ips = self._pinned.get((norm_host, port))
+        if not ips:
+            # Fail closed: validate DNS right here if connect_tcp is invoked without a pin.
+            ips = resolve_and_validate_public_host(f"http://{norm_host}:{port}/")
+
+        last_exc: Exception | None = None
+        for ip_str in ips:
+            ip_obj = ipaddress.ip_address(ip_str)
+            if _is_forbidden_ip(ip_obj):
+                raise UnsafeUrlError(f"Target IP address {ip_obj} is not publicly routable.")
+            try:
+                return await self._inner.connect_tcp(
+                    str(ip_obj),
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except (OSError, httpcore.ConnectError, httpcore.ConnectTimeout) as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise last_exc
+        raise UnsafeUrlError(f"No public IP addresses reachable for '{norm_host}'.")
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: typing.Iterable[typing.Any] | None = None,
+    ) -> httpcore.AsyncNetworkStream:
+        raise UnsafeUrlError("Unix socket connections are forbidden.")
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+class _PinnedPublicTransport(httpx.AsyncHTTPTransport):
+    """Async HTTP transport preserving Host/TLS SNI/cert verification while pinning TCP IPs."""
+
+    def __init__(self, network_backend: _PinnedPublicNetworkBackend) -> None:
+        super().__init__(verify=True, trust_env=False, http1=True, http2=False)
+        self.network_backend = network_backend
+        ssl_context = getattr(self._pool, "_ssl_context", None)
+        # Disable keep-alive reuse so every hop establishes a socket to its freshly validated IP.
+        self._pool = httpcore.AsyncConnectionPool(
+            ssl_context=ssl_context,
+            max_connections=10,
+            max_keepalive_connections=0,
+            http1=True,
+            http2=False,
+            network_backend=network_backend,
+        )
+
+
 async def safe_fetch_public_url(
     raw_url: str,
     *,
@@ -160,30 +256,44 @@ async def safe_fetch_public_url(
     pdf_max_bytes: int = MAX_PDF_BYTES,
     client: httpx.AsyncClient | None = None,
 ) -> SafeFetchResult:
-    """Fetch a public URL with hop-by-hop redirect validation and size limits."""
-    current_url = assert_safe_public_url(raw_url)
+    """Fetch a public URL with IP-pinned DNS rebinding protection, redirect checks, and limits."""
+    current_url = normalize_and_validate_url(raw_url)
     owns_client = client is None
-    http_client = client or httpx.AsyncClient(
-        follow_redirects=False,
-        timeout=httpx.Timeout(timeout_seconds),
-        headers={
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 VeriLensAI/0.1"
-            ),
-            "Accept": (
-                "text/html,application/xhtml+xml,application/xml;q=0.9,"
-                "text/plain;q=0.8,*/*;q=0.5"
-            ),
-            "Accept-Language": "en-US,en;q=0.9",
-            "Upgrade-Insecure-Requests": "1",
-        },
-    )
+    pinned_backend: _PinnedPublicNetworkBackend | None = None
+    if owns_client:
+        pinned_backend = _PinnedPublicNetworkBackend()
+        http_client = httpx.AsyncClient(
+            follow_redirects=False,
+            trust_env=False,
+            transport=_PinnedPublicTransport(pinned_backend),
+            timeout=httpx.Timeout(timeout_seconds),
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 VeriLensAI/0.1"
+                ),
+                "Accept": (
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,"
+                    "text/plain;q=0.8,*/*;q=0.5"
+                ),
+                "Accept-Language": "en-US,en;q=0.9",
+                "Upgrade-Insecure-Requests": "1",
+            },
+        )
+    else:
+        assert client is not None
+        http_client = client
 
     try:
         for _hop in range(MAX_REDIRECTS + 1):
-            # Re-validate target URL and DNS resolution right before each request hop
-            current_url = assert_safe_public_url(current_url)
+            # Validate target URL and resolve DNS once per hop, pinning TCP connects to those IPs.
+            current_url = normalize_and_validate_url(current_url)
+            resolved_ips = resolve_and_validate_public_host(current_url)
+            if pinned_backend is not None:
+                parsed = urlparse(current_url)
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                assert parsed.hostname is not None
+                pinned_backend.pin(parsed.hostname, port, resolved_ips)
             async with http_client.stream("GET", current_url) as resp:
                 if resp.status_code in {301, 302, 303, 307, 308}:
                     location = resp.headers.get("Location")

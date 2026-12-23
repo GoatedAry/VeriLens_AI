@@ -2,6 +2,10 @@
   "model": "umm-maybe/AI-image-detector",
   "temperature": 1.15,
   "threshold": 0.52,
-  "calibration_method": "temperature_scaling",
-  "notes": "Baseline temperature-scaled calibration profile; update via evaluation/evaluate_images.py on held-out real-vs-synthetic images."
+  "calibration_method": "temperature_scaling_unvalidated",
+  "validated": false,
+  "validation_dataset": null,
+  "sample_size": 0,
+  "ece": null,
+  "notes": "Placeholder unvalidated parameters; no licensed held-out real-vs-synthetic image calibration dataset has been evaluated yet. Model outputs must be reported as experimental and unvalidated."
 }

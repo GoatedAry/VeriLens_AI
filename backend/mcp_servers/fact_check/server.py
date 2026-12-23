@@ -143,7 +143,7 @@ async def search_fact_checks(
         )
 
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=settings.http_fetch_timeout_seconds) as client:
             resp = await client.get(
                 "https://factchecktools.googleapis.com/v1alpha1/claims:search",
                 params={

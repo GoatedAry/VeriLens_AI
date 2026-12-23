@@ -34,6 +34,10 @@ class SlidingWindowRateLimiter:
         now = time.monotonic()
         cutoff = now - 60.0
         with self._lock:
+            if len(self._hits) > 4096:
+                stale = [k for k, dq in self._hits.items() if not dq or dq[-1] < cutoff]
+                for k in stale:
+                    del self._hits[k]
             q = self._hits[key]
             while q and q[0] < cutoff:
                 q.popleft()
@@ -78,9 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "/api/v1/ready",
         }:
             client_ip = request.client.host if request.client else "unknown"
-            auth_hdr = request.headers.get("Authorization", "")
-            rate_key = f"{client_ip}:{hash(auth_hdr) if auth_hdr else 'anon'}"
-            allowed, retry_after = limiter.allow(rate_key)
+            # Key by client IP so rotating bogus Authorization headers cannot bypass limits.
+            allowed, retry_after = limiter.allow(client_ip)
             if not allowed:
                 return JSONResponse(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -95,6 +98,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     @app.exception_handler(HTTPException)

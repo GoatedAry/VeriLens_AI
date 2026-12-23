@@ -49,7 +49,7 @@ async def test_fetch_article_uses_tavily_fallback_on_403(
         lambda url, allow_demo_local=False: url,
     )
 
-    async def fake_fetch(url: str) -> Any:
+    async def fake_fetch(url: str, **_kwargs: Any) -> Any:
         return SimpleNamespace(
             requested_url=url,
             final_url=url,
@@ -65,7 +65,9 @@ async def test_fetch_article_uses_tavily_fallback_on_403(
         def __init__(self, api_key: str) -> None:
             self.api_key = api_key
 
-        def extract(self, urls: list[str], format: str = "text") -> dict[str, Any]:
+        def extract(
+            self, urls: list[str], format: str = "text", **_kwargs: Any
+        ) -> dict[str, Any]:
             return {
                 "results": [
                     {
