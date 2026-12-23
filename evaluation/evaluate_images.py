@@ -55,6 +55,12 @@ def main() -> None:
                 "synthetic_image_classifier_model": settings.image_classifier_model,
                 "synthetic_image_classifier_status": classifier_status,
                 "synthetic_image_classifier_result": classifier_result,
+                "limitations": [
+                    "Synthetic fixture PNG only; no licensed real-vs-synthetic calibration "
+                    "dataset is present in the repository.",
+                    "Perceptual hashing covers authorized local records only.",
+                    "Classifier outputs are experimental/unvalidated and never prove authenticity.",
+                ],
             },
             indent=2,
         )

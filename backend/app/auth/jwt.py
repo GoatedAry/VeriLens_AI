@@ -13,6 +13,19 @@ from jwt import InvalidTokenError, PyJWKClient
 from app.config import Settings
 from app.schemas.common import UserRole
 
+_ALLOWED_ASYMMETRIC_ALGS = (
+    "RS256",
+    "RS384",
+    "RS512",
+    "ES256",
+    "ES384",
+    "ES512",
+    "PS256",
+    "PS384",
+    "PS512",
+    "EdDSA",
+)
+
 
 class AuthVerificationError(Exception):
     """Raised when a bearer token is missing, invalid, or expired."""
@@ -97,14 +110,16 @@ def verify_bearer_token(token: str, settings: Settings) -> TokenClaims:
     # Live mode: Supabase JWT verification via JWKS or configured HS256 secret
     issuer = settings.resolved_jwt_issuer
     audience = settings.supabase_jwt_audience or "authenticated"
+    if settings.app_env == "production" and not issuer:
+        raise AuthVerificationError("JWT issuer must be configured in production.")
 
     try:
-        if alg.startswith(("RS", "ES", "PS", "Ed")) and settings.resolved_jwks_url:
+        if alg in _ALLOWED_ASYMMETRIC_ALGS and settings.resolved_jwks_url:
             signing_key = _get_jwks_client(settings.resolved_jwks_url).get_signing_key_from_jwt(
                 token
             )
             decode_kwargs: dict[str, Any] = {
-                "algorithms": [alg],
+                "algorithms": list(_ALLOWED_ASYMMETRIC_ALGS),
                 "audience": audience,
                 "options": {"require": ["sub", "exp"]},
             }

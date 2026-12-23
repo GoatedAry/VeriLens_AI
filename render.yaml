@@ -44,6 +44,8 @@ services:
         generateValue: true
       - key: DEMO_AUTH_SECRET
         generateValue: true
+      - key: CHROMA_PURGE_VIA_WORKER
+        value: "true"
 
   - type: worker
     name: verilens-worker-and-mcp
@@ -51,16 +53,8 @@ services:
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
     plan: standard
-    # Supervised multi-process startup keeps all 5 MCP servers private on localhost
-    dockerCommand: >
-      sh -c "
-      python -m mcp_servers.web_research.server --port 8101 &
-      python -m mcp_servers.fact_check.server --port 8102 &
-      python -m mcp_servers.knowledge.server --port 8103 &
-      python -m mcp_servers.image_forensics.server --port 8104 &
-      python -m mcp_servers.investigations.server --port 8105 &
-      python -m app.worker
-      "
+    # Supervised startup verifies all 5 private MCP servers before launching worker
+    dockerCommand: python -m app.supervisor
     disk:
       name: verilens-chroma-disk
       mountPath: /data
@@ -99,6 +93,11 @@ services:
           type: web
           name: verilens-api
           envVarKey: MCP_INTERNAL_AUTH_SECRET
+      - key: DEMO_AUTH_SECRET
+        fromService:
+          type: web
+          name: verilens-api
+          envVarKey: DEMO_AUTH_SECRET
 
   - type: web
     name: verilens-frontend
@@ -106,6 +105,25 @@ services:
     rootDir: frontend
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.onrender.com https://*.supabase.co wss://*.supabase.co http://127.0.0.1:8000 http://localhost:8000; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none';"
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
     routes:
       - type: rewrite
         source: /*

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from app.ai.ml.embeddings import resolve_cached_hf_revision
 from app.config import Settings
 
 
@@ -75,14 +77,24 @@ def compute_phash_hex(raw_bytes: bytes) -> str:
         return str(imagehash.phash(img.convert("RGB")))
 
 
+_PINNED_IMAGE_REVISIONS: dict[str, str] = {
+    "umm-maybe/AI-image-detector": "c7e223baf11bc40528af364ba7bdea030ef42f9e",
+}
+
+
 @lru_cache(maxsize=2)
 def _load_image_classifier(
     model_name: str, device: str
 ) -> tuple[Any, Any, dict[int, str], str]:
     from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-    processor = AutoImageProcessor.from_pretrained(model_name)
-    model = AutoModelForImageClassification.from_pretrained(model_name)
+    pinned_rev = _PINNED_IMAGE_REVISIONS.get(model_name)
+    if pinned_rev:
+        processor = AutoImageProcessor.from_pretrained(model_name, revision=pinned_rev)
+        model = AutoModelForImageClassification.from_pretrained(model_name, revision=pinned_rev)
+    else:
+        processor = AutoImageProcessor.from_pretrained(model_name)  # nosec B615
+        model = AutoModelForImageClassification.from_pretrained(model_name)  # nosec B615
     model.to(device)
     model.eval()
 
@@ -92,15 +104,18 @@ def _load_image_classifier(
         raise ImageClassifierUnavailableError(
             f"Image classifier '{model_name}' missing id2label mapping."
         )
-    revision = f"{model_name}@{getattr(model.config, '_commit_hash', 'loaded') or 'loaded'}"
+    commit_hash = getattr(model.config, "_commit_hash", None)
+    if not commit_hash or str(commit_hash) == "loaded":
+        commit_hash = resolve_cached_hf_revision(model_name, fallback="loaded")
+    short_hash = str(commit_hash)[:12] if commit_hash and commit_hash != "loaded" else "loaded"
+    revision = f"{model_name}@{short_hash}"
     return processor, model, id2label, revision
 
 
 def _is_synthetic_label(raw_label: str) -> bool:
     low = raw_label.lower()
-    return any(
-        tok in low for tok in ("artificial", "synthetic", "fake", "ai", "generated", "deepfake")
-    )
+    pattern = r"(?:^|[^a-z0-9])(artificial|synthetic|fake|ai|generated|deepfake)(?:[^a-z0-9]|$)"
+    return bool(re.search(pattern, low))
 
 
 _CALIBRATION_PATH = Path(__file__).with_name("image_classifier_calibration.json")
@@ -131,6 +146,13 @@ def classify_synthetic_image(
 
     cal = _load_calibration_profile()
     cal_matches_model = cal.get("model") == settings.image_classifier_model
+    empirically_validated = bool(
+        cal_matches_model
+        and cal.get("validated") is True
+        and isinstance(cal.get("sample_size"), int)
+        and int(cal["sample_size"]) >= 50
+        and bool(cal.get("validation_dataset"))
+    )
     eff_temp = float(
         temperature
         if temperature is not None
@@ -180,5 +202,7 @@ def classify_synthetic_image(
         "model_revision": revision,
         "temperature": eff_temp,
         "threshold": eff_threshold,
-        "calibrated": cal_matches_model,
+        "calibrated": empirically_validated,
+        "experimental": not empirically_validated,
+        "calibration_status": "validated" if empirically_validated else "unvalidated",
     }

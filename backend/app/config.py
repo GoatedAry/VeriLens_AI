@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     chroma_mode: Literal["local", "http"] = "local"
     chroma_endpoint: str = ""
     local_chroma_dir: str = ".chroma_data"
+    chroma_purge_via_worker: bool = False
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
     nli_model: str = "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli"
     image_classifier_model: str = "umm-maybe/AI-image-detector"
@@ -76,13 +77,23 @@ class Settings(BaseSettings):
     # Limits & Worker
     max_claims: int = Field(default=5, ge=1, le=10)
     max_additional_research: int = Field(default=2, ge=0, le=5)
-    job_timeout_seconds: int = Field(default=90, ge=10, le=600)
+    # Cooperative deadline controlling research retry passes in verifier_node (not a hard kill).
+    job_timeout_seconds: int = Field(default=180, ge=10, le=1800)
+    http_fetch_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
+    llm_timeout_seconds: float = Field(default=25.0, ge=1.0, le=180.0)
+    mcp_tool_timeout_seconds: float = Field(default=45.0, ge=1.0, le=300.0)
+    mcp_web_fetch_timeout_seconds: float | None = Field(default=None, ge=1.0, le=600.0)
     max_tool_calls: int = Field(default=60, ge=5, le=200)
     worker_concurrency: int = Field(default=1, ge=1, le=8)
     max_user_active_jobs: int = Field(default=2, ge=1, le=10)
     rate_limit_requests_per_minute: int = Field(default=60, ge=5, le=1000)
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
     max_image_pixels: int = Field(default=20_000_000, ge=1024)
+    pdf_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
+    pdf_extract_timeout_seconds: float = Field(default=60.0, ge=1.0, le=300.0)
+    pdf_max_pages: int = Field(default=100, ge=1, le=500)
+    pdf_max_text_chars: int = Field(default=200_000, ge=1000, le=2_000_000)
+    pdf_max_concurrent: int = Field(default=2, ge=1, le=8)
     log_level: str = "INFO"
 
     @model_validator(mode="after")
@@ -138,6 +149,16 @@ class Settings(BaseSettings):
     def storage_root(self) -> Path:
         """Return local private storage directory path."""
         return Path(self.local_storage_dir).resolve()
+
+    @property
+    def resolved_mcp_web_fetch_timeout_seconds(self) -> float:
+        """Return MCP timeout for web fetch/PDF extraction, never below fetch+PDF budgets."""
+        if self.mcp_web_fetch_timeout_seconds is not None:
+            return self.mcp_web_fetch_timeout_seconds
+        return max(
+            self.mcp_tool_timeout_seconds,
+            self.http_fetch_timeout_seconds + self.pdf_extract_timeout_seconds + 15.0,
+        )
 
 
 @lru_cache(maxsize=1)

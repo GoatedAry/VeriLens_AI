@@ -10,9 +10,17 @@ from typing import Any
 
 import torch
 
+from app.ai.ml.embeddings import resolve_cached_hf_revision
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
+
+# Domain-agnostic auxiliary NLI hypotheses for separating context reuse and partial support.
+CONTEXT_MISMATCH_HYPOTHESIS = (
+    "This photo, video, image, recording, or event comes from a different date "
+    "or context than claimed."
+)
+PARTIAL_SUPPORT_HYPOTHESIS_TEMPLATE = "This text supports or suggests that: {claim}"
 
 
 class NliModelUnavailableError(RuntimeError):
@@ -27,12 +35,22 @@ class NliPrediction:
     truncated: bool = False
 
 
+_PINNED_NLI_REVISIONS: dict[str, str] = {
+    "MoritzLaurer/DeBERTa-v3-base-mnli-fever-anli": "6f5cf0a2b59cabb106aca4c287eed12e357e90eb",
+}
+
+
 @lru_cache(maxsize=2)
 def _load_nli_pipeline(model_name: str, device: str) -> tuple[Any, Any, dict[int, str], str]:
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForSequenceClassification.from_pretrained(model_name)
+    pinned_rev = _PINNED_NLI_REVISIONS.get(model_name)
+    if pinned_rev:
+        tokenizer = AutoTokenizer.from_pretrained(model_name, revision=pinned_rev)
+        model = AutoModelForSequenceClassification.from_pretrained(model_name, revision=pinned_rev)
+    else:
+        tokenizer = AutoTokenizer.from_pretrained(model_name)  # nosec B615
+        model = AutoModelForSequenceClassification.from_pretrained(model_name)  # nosec B615
     model.to(device)
     model.eval()
 
@@ -40,7 +58,11 @@ def _load_nli_pipeline(model_name: str, device: str) -> tuple[Any, Any, dict[int
     id2label = {int(k): str(v).lower() for k, v in raw_id2label.items()}
     if not id2label:
         raise NliModelUnavailableError(f"NLI model '{model_name}' missing id2label mapping.")
-    revision = f"{model_name}@{getattr(model.config, '_commit_hash', 'loaded') or 'loaded'}"
+    commit_hash = getattr(model.config, "_commit_hash", None)
+    if not commit_hash or str(commit_hash) == "loaded":
+        commit_hash = resolve_cached_hf_revision(model_name, fallback="loaded")
+    short_hash = str(commit_hash)[:12] if commit_hash and commit_hash != "loaded" else "loaded"
+    revision = f"{model_name}@{short_hash}"
     return tokenizer, model, id2label, revision
 
 

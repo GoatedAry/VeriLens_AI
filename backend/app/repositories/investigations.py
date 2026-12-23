@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.entities import (
+    ArtifactPurgeTask,
     Claim,
     ClaimEvidence,
     Evidence,
@@ -30,6 +31,8 @@ class AdminMetricsData(TypedDict):
     status_counts: dict[str, int]
     total_jobs: int
     active_jobs: int
+    pending_artifact_purges: int
+    failed_artifact_purges: int
 
 
 class InvestigationRepository:
@@ -272,9 +275,27 @@ class InvestigationRepository:
             )
             or 0
         )
+        pending_purges = (
+            self.db.scalar(
+                select(func.count(ArtifactPurgeTask.id)).where(
+                    ArtifactPurgeTask.status == "pending"
+                )
+            )
+            or 0
+        )
+        failed_purges = (
+            self.db.scalar(
+                select(func.count(ArtifactPurgeTask.id)).where(
+                    ArtifactPurgeTask.status == "failed"
+                )
+            )
+            or 0
+        )
         return {
             "total_investigations": int(total_investigations),
             "status_counts": status_counts,
             "total_jobs": int(total_jobs),
             "active_jobs": int(active_jobs),
+            "pending_artifact_purges": int(pending_purges),
+            "failed_artifact_purges": int(failed_purges),
         }

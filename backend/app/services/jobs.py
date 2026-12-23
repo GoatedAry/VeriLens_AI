@@ -33,6 +33,10 @@ class InvalidStateTransitionError(Exception):
     """Raised when an operation conflicts with the current lifecycle state."""
 
 
+class LeaseLostError(RuntimeError):
+    """Raised when a worker loses ownership of an active job lease."""
+
+
 def append_event(
     db: Session,
     *,
@@ -201,20 +205,39 @@ class JobService:
         self.db.refresh(job)
         return job
 
-    def heartbeat_job(self, job_id: UUID, worker_id: str, lease_seconds: int = 30) -> bool:
-        """Extend lease for active worker; returns False if canceled or lease lost."""
+    def renew_job_lease(
+        self,
+        job_id: UUID,
+        worker_id: str,
+        lease_seconds: int = 30,
+        *,
+        expected_attempt: int | None = None,
+    ) -> str:
+        """Extend lease for active worker; return 'ok', 'canceled', or 'lease_lost'."""
         job = self.db.scalar(
             select(InvestigationJob)
             .where(InvestigationJob.id == job_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        if job is None or job.worker_id != worker_id or job.status != JobStatus.RUNNING.value:
-            return False
+        if (
+            job is None
+            or job.worker_id != worker_id
+            or job.status != JobStatus.RUNNING.value
+            or (expected_attempt is not None and job.attempts != expected_attempt)
+        ):
+            self.db.rollback()
+            return "lease_lost"
         if job.cancel_requested:
-            return False
+            self.db.rollback()
+            return "canceled"
         job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=lease_seconds)
         self.db.commit()
-        return True
+        return "ok"
+
+    def heartbeat_job(self, job_id: UUID, worker_id: str, lease_seconds: int = 30) -> bool:
+        """Extend lease for active worker; returns False if canceled or lease lost."""
+        return self.renew_job_lease(job_id, worker_id, lease_seconds=lease_seconds) == "ok"
 
     def recover_expired_leases(self) -> int:
         """Re-queue or fail jobs whose worker lease expired."""
@@ -283,17 +306,26 @@ class JobService:
         stage: str,
         safe_message: str,
         error_code: str | None = None,
+        expected_attempt: int | None = None,
     ) -> bool:
-        """Finalize a job only if this worker still holds the lease and not canceled."""
+        """Finalize a job only if this worker still holds the active fenced lease."""
         job = self.db.scalar(
             select(InvestigationJob)
             .where(InvestigationJob.id == job_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
-        if job is None or job.worker_id != worker_id:
+        if (
+            job is None
+            or job.worker_id != worker_id
+            or job.status != JobStatus.RUNNING.value
+            or (expected_attempt is not None and job.attempts != expected_attempt)
+        ):
+            self.db.rollback()
             return False
         inv = self.db.get(Investigation, job.investigation_id)
         if inv is None or inv.status in TERMINAL_STATUSES:
+            self.db.rollback()
             return False
 
         if job.cancel_requested:
@@ -324,6 +356,7 @@ class JobService:
             select(Investigation)
             .where(Investigation.id == investigation_id, Investigation.owner_id == owner_id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if inv is None:
             raise ResourceNotFoundError("Investigation not found.")
@@ -335,6 +368,7 @@ class JobService:
             select(InvestigationJob)
             .where(InvestigationJob.investigation_id == inv.id)
             .with_for_update()
+            .execution_options(populate_existing=True)
         )
         if job is not None:
             job.cancel_requested = True

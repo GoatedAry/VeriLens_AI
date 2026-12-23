@@ -239,3 +239,5 @@ class AdminMetricsResponse(BaseModel):
     status_counts: dict[str, int]
     total_jobs: int
     active_jobs: int
+    pending_artifact_purges: int = 0
+    failed_artifact_purges: int = 0

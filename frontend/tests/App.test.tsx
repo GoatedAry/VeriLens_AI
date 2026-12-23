@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { AppRoutes } from '../src/App';
 import { AuthProvider } from '../src/auth/AuthContext';
 
@@ -8,9 +8,16 @@ describe('VeriLens Frontend Phase 1 Shell', () => {
   beforeEach(() => {
     sessionStorage.clear();
     vi.restoreAllMocks();
+    vi.stubEnv('VITE_APP_MODE', 'demo');
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
   });
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('renders landing page with demo banner and limitations notice', () => {
+  it('renders landing page with demo banner and limitations notice', async () => {
     render(
       <MemoryRouter initialEntries={['/']}>
         <AuthProvider>
@@ -19,12 +26,59 @@ describe('VeriLens Frontend Phase 1 Shell', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText(/DEMO — fixture data mode active/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sign in to Investigate/i)).toBeInTheDocument();
-    expect(screen.getByText(/Limitations & Privacy Notice/i)).toBeInTheDocument();
+    expect(await screen.findByText(/DEMO — fixture data mode active/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Limitations & Privacy Notice/i })).toBeInTheDocument();
+    for (const action of screen.getAllByRole('link', { name: 'Start Investigation' })) {
+      expect(action).toHaveAttribute('href', '/login');
+    }
+    expect(screen.queryByRole('link', { name: 'View Dashboard' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(document.querySelector('.scene-robot')).toHaveAttribute('src', '/landing-assets/hero-robot.png');
+    expect(document.querySelector('canvas')).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Verify/i }));
+    expect(screen.getByText(/Test every layer of the claim\./i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Inspect 03 Natural Language Inference/i }));
+    expect(screen.getByText(/Subsystem 03 \/ 06/i)).toBeInTheDocument();
+
+    const scanTrigger = screen.getByRole('button', { name: /Inspect VeriLens Sentinel investigation unit/i });
+    fireEvent.click(scanTrigger);
+    expect(screen.getByRole('complementary', { name: /Investigation unit telemetry/i })).toBeVisible();
+    const closeScan = screen.getByRole('button', { name: /Close unit inspection/i });
+    closeScan.focus();
+    fireEvent.click(closeScan);
+    expect(scanTrigger).toHaveFocus();
+
+    fireEvent.click(screen.getAllByRole('link', { name: 'Start Investigation' })[0]);
+    expect(await screen.findByRole('heading', { name: 'Demo workspace' })).toBeInTheDocument();
   });
 
-  it('redirects unauthenticated users from /dashboard to /login', () => {
+  it('offers the investigation form and dashboard to an authenticated landing visitor', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(
+      JSON.stringify({ user_id: 'demo-analyst-1', display_name: 'Demo Analyst', role: 'user', mode: 'demo' }),
+      { headers: { 'Content-Type': 'application/json' } },
+    ));
+    sessionStorage.setItem('verilens_access_token', 'fake-token');
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const dashboard = await screen.findByRole('link', { name: 'View Dashboard' });
+    expect(dashboard).toHaveAttribute('href', '/dashboard');
+    for (const action of screen.getAllByRole('link', { name: 'Start Investigation' })) {
+      expect(action).toHaveAttribute('href', '/investigations/new');
+    }
+    fireEvent.click(screen.getAllByRole('link', { name: 'Start Investigation' })[0]);
+    expect(await screen.findByRole('heading', { name: 'New Investigation' })).toBeInTheDocument();
+  });
+
+  it('redirects unauthenticated users from /dashboard to /login', async () => {
     render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <AuthProvider>
@@ -33,7 +87,7 @@ describe('VeriLens Frontend Phase 1 Shell', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText(/Sign in to VeriLens AI/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Demo workspace' })).toBeInTheDocument();
   });
 
   it('validates empty text submission in NewInvestigationPage when authenticated', async () => {

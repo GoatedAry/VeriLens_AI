@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import multiprocessing
+import threading
 import time
+import weakref
 from datetime import UTC, datetime
+from multiprocessing.connection import Connection
 from typing import Any
 
 import trafilatura
@@ -84,24 +89,64 @@ def _extract_html_article(html: str, final_url: str) -> dict[str, Any]:
     }
 
 
-def _extract_pdf_article(raw_bytes: bytes, final_url: str) -> dict[str, Any]:
-    """Extract clean text and metadata from a bounded PDF payload."""
+MAX_PDF_BYTES = 20 * 1024 * 1024
+MAX_PDF_PAGES = 100
+MAX_PDF_TEXT_CHARS = 200_000
+PDF_EXTRACT_TIMEOUT_SECONDS = 60.0
+PDF_MAX_CONCURRENT = 2
+_PDF_EXTRACT_SEMAPHORE = asyncio.Semaphore(PDF_MAX_CONCURRENT)
+_PDF_SEMAPHORES_BY_LOOP: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+
+
+def _get_pdf_semaphore(max_concurrent: int = PDF_MAX_CONCURRENT) -> asyncio.Semaphore:
+    """Return a loop-scoped semaphore capping concurrent PDF extraction subprocesses."""
+    limit = max(1, int(max_concurrent))
+    loop = asyncio.get_running_loop()
+    per_limit = _PDF_SEMAPHORES_BY_LOOP.setdefault(loop, {})
+    sem = per_limit.get(limit)
+    if sem is None:
+        sem = asyncio.Semaphore(limit)
+        per_limit[limit] = sem
+    return sem
+
+
+def _extract_pdf_article(
+    raw_bytes: bytes,
+    final_url: str,
+    *,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_text_chars: int = MAX_PDF_TEXT_CHARS,
+) -> dict[str, Any]:
+    """Extract clean text and metadata from a bounded, unencrypted PDF payload."""
     text_parts: list[str] = []
     title = final_url
-    try:
-        from pypdf import PdfReader
+    total_chars = 0
+    if raw_bytes and len(raw_bytes) <= max_bytes and raw_bytes.lstrip().startswith(b"%PDF-"):
+        try:
+            from pypdf import PdfReader
 
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        if reader.metadata and reader.metadata.title:
-            title = str(reader.metadata.title).strip() or final_url
-        for page in reader.pages[:40]:
-            extracted = (page.extract_text() or "").strip()
-            if extracted:
-                text_parts.append(extracted)
-    except Exception:
-        text_parts = []
+            reader = PdfReader(io.BytesIO(raw_bytes), strict=False)
+            if not reader.is_encrypted:
+                if reader.metadata and reader.metadata.title:
+                    title = str(reader.metadata.title).strip()[:300] or final_url
+                for page in reader.pages[:max_pages]:
+                    extracted = (page.extract_text() or "").strip()
+                    if extracted:
+                        remaining = max_text_chars - total_chars
+                        if remaining <= 0:
+                            break
+                        snippet = extracted[:remaining]
+                        text_parts.append(snippet)
+                        total_chars += len(snippet)
+                        if total_chars >= max_text_chars:
+                            break
+        except Exception:
+            text_parts = []
 
-    text = "\n\n".join(text_parts).strip()[:50000]
+    text = "\n\n".join(text_parts).strip()[:max_text_chars]
     return {
         "title": title,
         "text": text,
@@ -114,13 +159,111 @@ def _extract_pdf_article(raw_bytes: bytes, final_url: str) -> dict[str, Any]:
     }
 
 
-def _tavily_extract_fallback(safe_url: str, tavily_api_key: str) -> dict[str, Any] | None:
+def _pdf_extract_worker(
+    raw_bytes: bytes,
+    final_url: str,
+    conn: Connection,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_text_chars: int = MAX_PDF_TEXT_CHARS,
+) -> None:
+    """Child-process entrypoint so PDF parsing can be hard-killed on timeout."""
+    try:
+        conn.send(
+            _extract_pdf_article(
+                raw_bytes,
+                final_url,
+                max_bytes=max_bytes,
+                max_pages=max_pages,
+                max_text_chars=max_text_chars,
+            )
+        )
+    finally:
+        conn.close()
+
+
+def _extract_pdf_bounded_process(
+    raw_bytes: bytes,
+    final_url: str,
+    *,
+    timeout_seconds: float = PDF_EXTRACT_TIMEOUT_SECONDS,
+    max_bytes: int = MAX_PDF_BYTES,
+    max_pages: int = MAX_PDF_PAGES,
+    max_text_chars: int = MAX_PDF_TEXT_CHARS,
+    worker_fn: Any = _pdf_extract_worker,
+) -> dict[str, Any]:
+    """Run PDF extraction in an isolated subprocess, draining pipe before join to avoid deadlock."""
+    ctx = multiprocessing.get_context("spawn")
+    parent_conn, child_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(
+        target=worker_fn,
+        args=(raw_bytes, final_url, child_conn, max_bytes, max_pages, max_text_chars),
+        daemon=True,
+    )
+    deadline = time.monotonic() + timeout_seconds
+    proc.start()
+    child_conn.close()
+    try:
+        # Read in a daemon thread so both pipe-buffer full AND mid-frame stalls are hard-bounded.
+        outcome: list[tuple[str, Any]] = []
+
+        def _drain_pipe() -> None:
+            try:
+                outcome.append(("ok", parent_conn.recv()))
+            except EOFError:
+                outcome.append(("eof", None))
+            except Exception as exc:  # pragma: no cover - defensive
+                outcome.append(("err", exc))
+
+        reader = threading.Thread(target=_drain_pipe, name="verilens-pdf-pipe-reader", daemon=True)
+        reader.start()
+
+        remaining = max(0.0, deadline - time.monotonic())
+        reader.join(timeout=remaining)
+        if reader.is_alive():
+            if proc.is_alive():
+                proc.kill()
+                proc.join(timeout=2.0)
+            # Killing the child closes the pipe write end, unblocking recv() with EOFError.
+            parent_conn.close()
+            reader.join(timeout=2.0)
+            raise TimeoutError("PDF text extraction exceeded timeout.")
+
+        status, payload = outcome[0] if outcome else ("eof", None)
+        received = status == "ok"
+        result: Any = payload if received else None
+
+        join_remaining = max(0.0, deadline - time.monotonic())
+        proc.join(timeout=join_remaining)
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=2.0)
+            if not received:
+                raise TimeoutError("PDF text extraction exceeded timeout.")
+
+        if received and isinstance(result, dict):
+            return result
+        if not received and time.monotonic() >= deadline and proc.exitcode is None:
+            raise TimeoutError("PDF text extraction exceeded timeout.")
+        return _extract_pdf_article(b"", final_url)
+    except BaseException:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=2.0)
+        raise
+    finally:
+        parent_conn.close()
+
+
+def _tavily_extract_fallback(
+    safe_url: str, tavily_api_key: str, *, timeout_seconds: float = 15.0
+) -> dict[str, Any] | None:
     """Fallback to Tavily extract for JS-rendered or bot-protected public pages."""
     if not tavily_api_key:
         return None
     try:
         client = TavilyClient(api_key=tavily_api_key)
-        resp = client.extract(urls=[safe_url], format="text")
+        resp = client.extract(urls=[safe_url], format="text", timeout=timeout_seconds)
         results = resp.get("results", []) if isinstance(resp, dict) else []
         for item in results:
             raw_text = str(item.get("raw_content") or item.get("content") or "").strip()
@@ -194,7 +337,13 @@ async def search_web(
 
     try:
         client = TavilyClient(api_key=settings.tavily_api_key)
-        resp = client.search(query=clean_query, max_results=limit, search_depth="basic")
+        resp = await asyncio.to_thread(
+            client.search,
+            query=clean_query,
+            max_results=limit,
+            search_depth="basic",
+            timeout=settings.http_fetch_timeout_seconds,
+        )
         raw_results = resp.get("results", []) if isinstance(resp, dict) else []
         hits = []
         for item in raw_results[:limit]:
@@ -270,7 +419,11 @@ async def fetch_article(url: str) -> dict[str, Any]:
 
     fallback_err: dict[str, Any] | None = None
     try:
-        fetched = await safe_fetch_public_url(safe_url)
+        fetched = await safe_fetch_public_url(
+            safe_url,
+            timeout_seconds=settings.http_fetch_timeout_seconds,
+            pdf_max_bytes=settings.pdf_max_bytes,
+        )
     except UnsafeUrlError as exc:
         return error_result(
             code="unsafe_url",
@@ -307,28 +460,68 @@ async def fetch_article(url: str) -> dict[str, Any]:
         fetched = None
 
     if fetched is not None:
-        article_data = (
-            _extract_pdf_article(fetched.raw_bytes, fetched.final_url)
-            if fetched.content_type == "application/pdf"
-            else _extract_html_article(fetched.text, fetched.final_url)
-        )
-        if article_data["text"]:
-            warnings = ["Response body truncated at 2 MB limit."] if fetched.truncated else []
-            return ok_result(
-                data=article_data,
-                sources=[
-                    {
-                        "canonical_url": article_data["canonical_url"],
-                        "title": article_data["title"],
-                    }
-                ],
-                warnings=warnings,
-                trace_id=scope.trace_id,
-                started_at=started,
-            )
+        if fetched.content_type == "application/pdf":
+            try:
+                async with _get_pdf_semaphore(settings.pdf_max_concurrent):
+                    article_data = await asyncio.to_thread(
+                        _extract_pdf_bounded_process,
+                        fetched.raw_bytes,
+                        fetched.final_url,
+                        timeout_seconds=settings.pdf_extract_timeout_seconds,
+                        max_bytes=settings.pdf_max_bytes,
+                        max_pages=settings.pdf_max_pages,
+                        max_text_chars=settings.pdf_max_text_chars,
+                    )
+            except TimeoutError:
+                return unavailable_result(
+                    code="pdf_extract_timeout",
+                    message="PDF text extraction exceeded timeout.",
+                    retryable=False,
+                    trace_id=scope.trace_id,
+                    started_at=started,
+                )
+            if article_data["text"]:
+                warnings = (
+                    [f"PDF body truncated at {settings.pdf_max_bytes} byte limit."]
+                    if fetched.truncated
+                    else []
+                )
+                return ok_result(
+                    data=article_data,
+                    sources=[
+                        {
+                            "canonical_url": article_data["canonical_url"],
+                            "title": article_data["title"],
+                        }
+                    ],
+                    warnings=warnings,
+                    trace_id=scope.trace_id,
+                    started_at=started,
+                )
+        else:
+            article_data = _extract_html_article(fetched.text, fetched.final_url)
+            if article_data["text"]:
+                warnings = ["Response body truncated at 2 MB limit."] if fetched.truncated else []
+                return ok_result(
+                    data=article_data,
+                    sources=[
+                        {
+                            "canonical_url": article_data["canonical_url"],
+                            "title": article_data["title"],
+                        }
+                    ],
+                    warnings=warnings,
+                    trace_id=scope.trace_id,
+                    started_at=started,
+                )
 
     if scope.mode != "demo" and settings.tavily_api_key:
-        tavily_data = _tavily_extract_fallback(safe_url, settings.tavily_api_key)
+        tavily_data = await asyncio.to_thread(
+            _tavily_extract_fallback,
+            safe_url,
+            settings.tavily_api_key,
+            timeout_seconds=settings.http_fetch_timeout_seconds,
+        )
         if tavily_data is not None:
             return ok_result(
                 data=tavily_data,
@@ -348,7 +541,11 @@ async def fetch_article(url: str) -> dict[str, Any]:
 
     # Direct fetch succeeded with HTTP < 400 but extracted empty text and no fallback applied.
     assert fetched is not None
-    empty_data = _extract_html_article(fetched.text, fetched.final_url)
+    empty_data = (
+        article_data
+        if fetched.content_type == "application/pdf"
+        else _extract_html_article(fetched.text, fetched.final_url)
+    )
     return ok_result(
         data=empty_data,
         sources=[{"canonical_url": empty_data["canonical_url"], "title": empty_data["title"]}],

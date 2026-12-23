@@ -175,6 +175,10 @@ async def research_node(
             break
         art_res = await ctx.toolkit.call_tool("web_research", "fetch_article", {"url": url})
         if art_res.status != ToolStatus.OK or not art_res.data.get("text"):
+            if art_res.status in {ToolStatus.UNAVAILABLE, ToolStatus.ERROR} and art_res.error:
+                msg = f"Source fetch skipped ({art_res.error.code}): {art_res.error.message}"
+                if msg not in search_warnings:
+                    search_warnings.append(msg)
             continue
 
         canonical = str(art_res.data.get("canonical_url") or url)
@@ -204,7 +208,7 @@ async def research_node(
             )
             db.commit()
 
-        await ctx.toolkit.call_tool(
+        idx_res = await ctx.toolkit.call_tool(
             "knowledge",
             "index_evidence",
             {
@@ -215,6 +219,10 @@ async def research_node(
                 "origin_group": origin_grp,
             },
         )
+        if idx_res.status != ToolStatus.OK and idx_res.error:
+            msg = f"Evidence indexing skipped ({idx_res.error.code}): {idx_res.error.message}"
+            if msg not in search_warnings:
+                search_warnings.append(msg)
 
     # Retrieve and rank scoped evidence for all checkable claims via Knowledge MCP
     collected: list[dict[str, Any]] = list(state.get("evidence_records", []))

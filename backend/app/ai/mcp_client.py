@@ -62,7 +62,30 @@ class McpExecutionContext:
     max_tool_calls: int = 60
     tool_calls_used: int = 0
     timeout_seconds: float = 45.0
+    tool_timeouts: dict[tuple[str, str], float] | None = None
     cancel_check: Callable[[], bool] | None = None
+
+    def effective_timeout_seconds(self, server_name: str, tool_name: str) -> float:
+        """Return operation-specific hard timeout budget for an MCP tool call."""
+        if self.tool_timeouts and (server_name, tool_name) in self.tool_timeouts:
+            return self.tool_timeouts[(server_name, tool_name)]
+        if server_name == "web_research" and tool_name in {
+            "fetch_article",
+            "extract_article_metadata",
+        }:
+            return self.settings.resolved_mcp_web_fetch_timeout_seconds
+        return self.timeout_seconds
+
+    def server_timeout_seconds(self, server_name: str) -> float:
+        """Return HTTP transport timeout covering the largest tool budget for a server."""
+        candidates = [self.timeout_seconds]
+        if server_name == "web_research":
+            candidates.append(self.settings.resolved_mcp_web_fetch_timeout_seconds)
+        if self.tool_timeouts:
+            candidates.extend(
+                val for (srv, _tool), val in self.tool_timeouts.items() if srv == server_name
+            )
+        return max(candidates)
 
 
 def parse_mcp_tool_result(raw: Any, *, trace_id: str = "") -> ToolResult:
@@ -121,6 +144,7 @@ class VerilensMcpInterceptor:
 
         self.ctx.tool_calls_used += 1
         server_name = request.server_name or "unknown"
+        call_timeout = self.ctx.effective_timeout_seconds(server_name, request.name)
         trace_id = uuid.uuid4().hex
         scope_token = issue_scope_token(
             actor_id=self.ctx.actor_id,
@@ -129,6 +153,7 @@ class VerilensMcpInterceptor:
             allowed_tools=[request.name],
             settings=self.ctx.settings,
             trace_id=trace_id,
+            expires_seconds=max(120, int(call_timeout) + 30),
         )
         headers = dict(request.headers or {})
         headers[SCOPE_HEADER] = scope_token
@@ -138,9 +163,7 @@ class VerilensMcpInterceptor:
         status_str = "ok"
         error_code: str | None = None
         try:
-            result = await asyncio.wait_for(
-                handler(scoped_req), timeout=self.ctx.timeout_seconds
-            )
+            result = await asyncio.wait_for(handler(scoped_req), timeout=call_timeout)
             return result
         except TimeoutError:
             status_str = "timeout"
@@ -250,7 +273,7 @@ def build_server_connections(
             "transport": "streamable_http",
             "url": url,
             "headers": {SCOPE_HEADER: tok},
-            "timeout": ctx.timeout_seconds,
+            "timeout": ctx.server_timeout_seconds(srv_name),
         }
         connections[srv_name] = http_conn
     return connections
@@ -323,7 +346,18 @@ class ScopedMcpToolkit:
                     await asyncio.sleep(0.1 + random.uniform(0.0, 0.15))  # noqa: S311
                     continue
                 return parsed
-            except (TimeoutError, ConnectionError) as exc:
+            except TimeoutError as exc:
+                # Do not blindly double-retry a call that already exhausted its full timeout budget.
+                return ToolResult(
+                    status=ToolStatus.UNAVAILABLE,
+                    error=ToolError(
+                        code="mcp_tool_timeout",
+                        message=f"MCP tool '{full_name}' timed out: {type(exc).__name__}",
+                        retryable=False,
+                    ),
+                    trace_id=uuid.uuid4().hex,
+                )
+            except ConnectionError as exc:
                 if attempt == 0:
                     await asyncio.sleep(0.1 + random.uniform(0.0, 0.15))  # noqa: S311
                     continue

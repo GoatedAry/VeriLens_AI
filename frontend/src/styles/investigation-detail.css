@@ -1,0 +1,68 @@
+.case-page { overflow-wrap: anywhere; }
+.case-header h1 {
+  max-width: 48ch;
+  font: 365 clamp(1.85rem, 4vw, 3rem)/1.15 var(--vl-font-display);
+  letter-spacing: -.026em;
+  white-space: pre-wrap;
+}
+.case-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.case-meta { display: flex; gap: .35rem 1rem; flex-wrap: wrap; color: var(--vl-muted); font-size: .8125rem; }
+.case-meta dd { margin: .25rem 0 0; color: var(--vl-text); }
+.case-note {
+  background-color: var(--vl-warning-surface);
+  color: var(--vl-warning-text);
+  padding: .85rem 1rem;
+  border-radius: var(--vl-radius-control);
+  font-size: .875rem;
+}
+.case-review { border-color: var(--vl-accent); }
+.case-source {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 1.65rem;
+  color: var(--vl-accent);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+  font-size: .875rem;
+}
+.case-source:hover { color: var(--vl-accent-hover); }
+.case-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 27%);
+  gap: 1.25rem;
+  align-items: start;
+}
+.case-results, .case-events { min-width: 0; }
+.case-results .vl-tablist { padding-bottom: .9rem; border-bottom: 1px solid var(--vl-border); }
+.case-claim { font-size: 1.2rem; line-height: 1.45; font-weight: 600; }
+.case-evidence-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+}
+.case-passage {
+  border-inline-start: 2px solid var(--vl-accent);
+  padding: .55rem .75rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.case-chronology { display: grid; gap: 1rem; border-inline-start: 1px solid var(--vl-border); padding-inline-start: 1rem; }
+.case-chronology li { position: relative; }
+.case-chronology li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-1rem - 4px);
+  inset-block-start: .5rem;
+  background: var(--vl-accent);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.case-events { max-height: 42rem; overflow: auto; }
+.case-preview { border-radius: var(--vl-radius-card); background: var(--vl-obsidian); padding: .75rem; }
+.case-preview img { max-height: 28rem; margin-inline: auto; object-fit: contain; }
+.case-metadata { overflow: auto; white-space: pre-wrap; font-size: .8rem; }
+@media (max-width: 880px) {
+  .case-grid { grid-template-columns: minmax(0, 1fr); }
+}

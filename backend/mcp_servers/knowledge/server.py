@@ -6,16 +6,17 @@ import hashlib
 import time
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlparse
 from uuid import UUID
 
 import chromadb
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from mcp.server.fastmcp import FastMCP
 from sqlalchemy import select
 
+from app.ai.rag import chunk_text_with_offsets
 from app.config import Settings, get_settings
 from app.db import get_session_factory
-from app.models.entities import Evidence, Investigation, Source
+from app.models.entities import Evidence, Investigation, InvestigationJob, Source
 from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result
 from mcp_servers.common.runner import build_http_app, run_mcp_cli
@@ -27,9 +28,11 @@ mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
 
 def _get_chroma_client(settings: Settings) -> chromadb.api.ClientAPI:
     if settings.chroma_mode == "http" and settings.chroma_endpoint:
-        host_port = settings.chroma_endpoint.replace("http://", "").replace("https://", "")
-        host, _, port_str = host_port.partition(":")
-        return chromadb.HttpClient(host=host, port=int(port_str or 8000))
+        raw_ep = settings.chroma_endpoint
+        parsed = urlparse(raw_ep if "://" in raw_ep else f"http://{raw_ep}")
+        host = parsed.hostname or "localhost"
+        port = parsed.port or (443 if parsed.scheme == "https" else 8000)
+        return chromadb.HttpClient(host=host, port=port, ssl=(parsed.scheme == "https"))
     chroma_dir = Path(settings.local_chroma_dir).resolve()
     chroma_dir.mkdir(parents=True, exist_ok=True)
     return chromadb.PersistentClient(path=str(chroma_dir))
@@ -56,13 +59,15 @@ def _deterministic_embed(text: str, dims: int = 64) -> list[float]:
 
 
 def _embed_texts(texts: list[str], settings: Settings) -> tuple[list[list[float]], str]:
-    """Embed texts using configured SentenceTransformer when available, else deterministic."""
+    """Embed texts using configured SentenceTransformer; forbid hash fallback in live/prod."""
     try:
         from app.ai.ml.embeddings import embed_passages
 
         vectors, rev = embed_passages(texts, settings)
         return vectors, rev
     except ImportError:
+        if settings.app_mode == "live" or settings.app_env == "production":
+            raise
         return [_deterministic_embed(t) for t in texts], f"{INDEX_REVISION}:lexical-hash-64"
 
 
@@ -105,8 +110,8 @@ async def index_evidence(
         )
 
     factory = get_session_factory(settings)
-    splitter = RecursiveCharacterTextSplitter(chunk_size=900, chunk_overlap=135)
-    chunks = splitter.split_text(clean_text)
+    chunk_items = chunk_text_with_offsets(clean_text, chunk_size=900, chunk_overlap=135)
+    chunks = [c.text for c in chunk_items]
 
     created_records: list[dict[str, Any]] = []
     with factory() as db:
@@ -120,6 +125,16 @@ async def index_evidence(
             return error_result(
                 code="forbidden_investigation",
                 message="Investigation not found in caller scope.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+        job = db.scalar(
+            select(InvestigationJob).where(InvestigationJob.investigation_id == inv_uuid)
+        )
+        if job is not None and job.cancel_requested:
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation was canceled; refusing to index new evidence.",
                 trace_id=scope.trace_id,
                 started_at=started,
             )
@@ -145,6 +160,30 @@ async def index_evidence(
 
         vectors, emb_rev = _embed_texts(chunks, settings)
         emb_dim = len(vectors[0]) if vectors else 0
+        # Re-check investigation existence and cancellation immediately before Chroma upsert.
+        still_active_inv = db.scalar(
+            select(Investigation)
+            .where(
+                Investigation.id == inv_uuid,
+                Investigation.owner_id == scope.actor_id,
+            )
+            .with_for_update()
+        )
+        # Query cancel_requested directly so SQLAlchemy cannot serve a stale pre-embed entity.
+        still_cancel_requested = db.scalar(
+            select(InvestigationJob.cancel_requested).where(
+                InvestigationJob.investigation_id == inv_uuid
+            )
+        )
+        if still_active_inv is None or bool(still_cancel_requested):
+            db.rollback()
+            return error_result(
+                code="investigation_canceled",
+                message="Investigation deleted or canceled prior to vector indexing.",
+                trace_id=scope.trace_id,
+                started_at=started,
+            )
+
         chroma = _get_chroma_client(settings)
         col_name = _collection_name(scope.investigation_id)
         collection = chroma.get_or_create_collection(
@@ -174,14 +213,10 @@ async def index_evidence(
 
         ids: list[str] = []
         metadatas: list[dict[str, Any]] = []
-        offset_cursor = 0
-        for idx, chunk in enumerate(chunks):
-            found_at = clean_text.find(chunk, offset_cursor)
-            start_off = found_at if found_at >= 0 else offset_cursor
-            end_off = start_off + len(chunk)
-            offset_cursor = max(start_off, offset_cursor)
-            locator = f"chunk:{idx};chars:{start_off}-{end_off}"
-            c_hash = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
+        for idx, item in enumerate(chunk_items):
+            chunk = item.text
+            locator = item.locator
+            c_hash = item.content_hash
 
             ev = Evidence(
                 investigation_id=inv_uuid,

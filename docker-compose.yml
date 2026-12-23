@@ -26,10 +26,15 @@ services:
     build:
       context: ./backend
     command: ["alembic", "upgrade", "head"]
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_ENV: ${APP_ENV:-development}
       APP_MODE: ${APP_MODE:-demo}
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
+      MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,6 +53,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_MODE: ${APP_MODE:-demo}
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     depends_on:
       migrate:
@@ -66,6 +72,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_MODE: ${APP_MODE:-demo}
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     depends_on:
       migrate:
@@ -87,6 +94,7 @@ services:
       CHROMA_MODE: http
       CHROMA_ENDPOINT: http://chroma:8000
       HF_HOME: /data/hf_cache
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     volumes:
       - ml_cache:/data/hf_cache
@@ -112,6 +120,7 @@ services:
       LOCAL_STORAGE_DIR: /data/storage
       HF_HOME: /data/hf_cache
       EASYOCR_MODULE_PATH: /data/easyocr
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     volumes:
       - upload_data:/data/storage
@@ -134,6 +143,7 @@ services:
       APP_ENV: ${APP_ENV:-development}
       APP_MODE: ${APP_MODE:-demo}
       DATABASE_URL: postgresql://verilens:${POSTGRES_PASSWORD:-verilens-local-dev-pw}@postgres:5432/verilens
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     depends_on:
       migrate:
@@ -192,6 +202,7 @@ services:
       MCP_IMAGE_ENDPOINT: http://mcp-image:8104/mcp
       MCP_MANAGEMENT_ENDPOINT: http://mcp-investigations:8105/mcp
       HF_HOME: /data/hf_cache
+      DEMO_AUTH_SECRET: ${DEMO_AUTH_SECRET:-dev-only-demo-secret-change-me-32b}
       MCP_INTERNAL_AUTH_SECRET: ${MCP_INTERNAL_AUTH_SECRET:-dev-only-mcp-internal-secret-change-me-32b}
     volumes:
       - upload_data:/data/storage
@@ -215,8 +226,12 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_APP_MODE: ${APP_MODE:-demo}
+        VITE_SUPABASE_URL: ${SUPABASE_URL:-}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
     ports:
-      - "127.0.0.1:5173:80"
+      - "127.0.0.1:5173:8080"
     depends_on:
       api:
         condition: service_healthy

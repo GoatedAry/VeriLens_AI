@@ -7,12 +7,15 @@ import io
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Protocol
 
 import httpx
 from PIL import Image, UnidentifiedImageError
 
 from app.config import Settings
+
+_PILLOW_LIMIT_LOCK = Lock()
 
 ALLOWED_IMAGE_FORMATS: dict[str, tuple[str, str]] = {
     "JPEG": ("image/jpeg", "jpg"),
@@ -69,37 +72,38 @@ def validate_uploaded_image(data: bytes, settings: Settings) -> ValidatedImage:
             status_code=422,
         )
 
-    previous_max = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
-    try:
-        with Image.open(io.BytesIO(data)) as img:
-            img.verify()
-        with Image.open(io.BytesIO(data)) as img:
-            fmt = (img.format or "").upper()
-            if fmt not in ALLOWED_IMAGE_FORMATS:
-                raise UploadValidationError(
-                    "unsupported_media_type",
-                    "Image format must be JPEG, PNG, or WebP.",
-                    status_code=422,
-                )
-            width, height = img.size
-            if width <= 0 or height <= 0 or (width * height) > settings.max_image_pixels:
-                raise UploadValidationError(
-                    "image_too_large",
-                    f"Image pixel count exceeds limit of {settings.max_image_pixels} pixels.",
-                    status_code=422,
-                )
-            img.load()
-    except UploadValidationError:
-        raise
-    except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
-        raise UploadValidationError(
-            "corrupt_image",
-            "Uploaded file could not be decoded as a valid image.",
-            status_code=422,
-        ) from exc
-    finally:
-        Image.MAX_IMAGE_PIXELS = previous_max
+    with _PILLOW_LIMIT_LOCK:
+        previous_max = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = settings.max_image_pixels
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                img.verify()
+            with Image.open(io.BytesIO(data)) as img:
+                fmt = (img.format or "").upper()
+                if fmt not in ALLOWED_IMAGE_FORMATS:
+                    raise UploadValidationError(
+                        "unsupported_media_type",
+                        "Image format must be JPEG, PNG, or WebP.",
+                        status_code=422,
+                    )
+                width, height = img.size
+                if width <= 0 or height <= 0 or (width * height) > settings.max_image_pixels:
+                    raise UploadValidationError(
+                        "image_too_large",
+                        f"Image pixel count exceeds limit of {settings.max_image_pixels} pixels.",
+                        status_code=422,
+                    )
+                img.load()
+        except UploadValidationError:
+            raise
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
+            raise UploadValidationError(
+                "corrupt_image",
+                "Uploaded file could not be decoded as a valid image.",
+                status_code=422,
+            ) from exc
+        finally:
+            Image.MAX_IMAGE_PIXELS = previous_max
 
     mime_type, ext = ALLOWED_IMAGE_FORMATS[fmt]
     digest = hashlib.sha256(data).hexdigest()
@@ -168,8 +172,15 @@ class SupabaseStorageBackend:
             "apikey": server_key,
         }
 
+    def _validate_key(self, object_key: str) -> str:
+        clean = object_key.replace("\\", "/")
+        if not clean or clean.startswith("/") or ".." in Path(clean).parts or "\x00" in clean:
+            raise ValueError("Invalid object key.")
+        return clean
+
     def put_bytes(self, object_key: str, data: bytes, content_type: str) -> None:
-        url = f"{self.base_url}/storage/v1/object/{self.bucket}/{object_key}"
+        safe_key = self._validate_key(object_key)
+        url = f"{self.base_url}/storage/v1/object/{self.bucket}/{safe_key}"
         resp = httpx.post(
             url,
             headers={**self.headers, "Content-Type": content_type, "x-upsert": "false"},
@@ -179,7 +190,8 @@ class SupabaseStorageBackend:
         resp.raise_for_status()
 
     def get_bytes(self, object_key: str) -> bytes:
-        url = f"{self.base_url}/storage/v1/object/{self.bucket}/{object_key}"
+        safe_key = self._validate_key(object_key)
+        url = f"{self.base_url}/storage/v1/object/{self.bucket}/{safe_key}"
         resp = httpx.get(url, headers=self.headers, timeout=20.0)
         if resp.status_code == 404:
             raise FileNotFoundError(object_key)
@@ -187,12 +199,13 @@ class SupabaseStorageBackend:
         return resp.content
 
     def delete_object(self, object_key: str) -> None:
+        safe_key = self._validate_key(object_key)
         url = f"{self.base_url}/storage/v1/object/{self.bucket}"
         resp = httpx.request(
             "DELETE",
             url,
             headers=self.headers,
-            json={"prefixes": [object_key]},
+            json={"prefixes": [safe_key]},
             timeout=20.0,
         )
         resp.raise_for_status()

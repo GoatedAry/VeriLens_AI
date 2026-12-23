@@ -1,204 +1,76 @@
-import { useState, type FormEvent } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { useId, type CSSProperties } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { postLoginDestination } from '../auth/redirect';
+import { VesperGlassAuth, type AuthRequest } from '../auth/VesperGlassAuth';
+import { LoadingState } from '../components/ui/LoadingState';
+import { Panel } from '../components/ui/Surface';
+import ribbons from '../auth/ribbons.webp';
+import '../auth/vesper.css';
 
 export function LoginPage() {
-  const {
-    user,
-    appMode,
-    supabaseConfigured,
-    loginDemo,
-    loginWithSupabase,
-    registerWithSupabase,
-    resetPasswordWithSupabase,
-  } = useAuth();
-  const navigate = useNavigate();
+  const auth = useAuth();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from || '/dashboard';
+  const gradeId = 'verilens-grade-' + useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const sceneStyle = {
+    '--vesper-grade': `url(#${gradeId})`,
+    '--vesper-art': `url("${ribbons}")`,
+  } as CSSProperties;
+  const demo = auth.appMode === 'demo';
+  const mode = demo ? 'demo' : auth.recoveryReady ? 'recover' : 'signin';
 
-  const [authTab, setAuthTab] = useState<'signin' | 'register' | 'reset'>('signin');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [demoUserId, setDemoUserId] = useState('demo-analyst-1');
-  const [demoName, setDemoName] = useState('Demo Analyst');
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  if (user) {
-    return <Navigate to={from} replace />;
+  if (auth.user && !auth.authError) {
+    return <Navigate to={postLoginDestination(location.state)} replace />;
   }
 
-  async function handleDemoSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      await loginDemo(demoUserId.trim(), demoName.trim());
-      navigate(from, { replace: true });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo login failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function handleSupabaseSubmit(e: FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setInfo(null);
-    setSubmitting(true);
-    try {
-      if (authTab === 'signin') {
-        await loginWithSupabase(email.trim(), password);
-        navigate(from, { replace: true });
-      } else if (authTab === 'register') {
-        const msg = await registerWithSupabase(email.trim(), password);
-        setInfo(msg);
-      } else {
-        const msg = await resetPasswordWithSupabase(email.trim());
-        setInfo(msg);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
-    } finally {
-      setSubmitting(false);
+  async function submit(request: AuthRequest): Promise<void | string> {
+    switch (request.mode) {
+      case 'demo':
+        try {
+          return await auth.loginDemo(request.userId, request.displayName);
+        } catch {
+          throw new Error('Demo access is unavailable. Check that the API is running in demo mode.');
+        }
+      case 'signin': return auth.loginWithSupabase(request.email, request.password);
+      case 'signup': return auth.registerWithSupabase(request.email, request.password, request.name);
+      case 'reset': return auth.resetPasswordWithSupabase(request.email);
+      case 'recover': return auth.updateRecoveredPassword(request.password);
     }
   }
 
   return (
-    <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-5">
-      <div>
-        <h1 className="text-xl font-bold text-navy-900">Sign in to VeriLens AI</h1>
-        <p className="text-sm text-slate-600 mt-1">
-          Access your private investigation workspace.
-        </p>
+    <main className="vesper-scene" data-verilens-route="auth" style={sceneStyle}>
+      <svg className="vesper-grade" width="0" height="0" aria-hidden="true" focusable="false">
+        <defs>
+          <filter id={gradeId} colorInterpolationFilters="sRGB">
+            <feColorMatrix type="matrix" values=".26 .50 .17 0 0   .29 .53 .20 0 0   .36 .56 .25 0 0   0 0 0 1 0" />
+          </filter>
+        </defs>
+      </svg>
+      <div className="vesper-atmosphere" aria-hidden="true" />
+      <div className="auth-layout">
+        <div className="auth-context">
+          <Link className="auth-back" to="/"><ArrowLeft size={15} aria-hidden="true" /> Back to overview</Link>
+          {demo && <p className="auth-demo">DEMO — fixture data</p>}
+        </div>
+        {demo || auth.supabaseConfigured ? (
+          <VesperGlassAuth
+            key={mode}
+            initialMode={mode}
+            checking={auth.loading}
+            error={auth.authError}
+            onSubmit={submit}
+            onCancelRecovery={auth.logout}
+          />
+        ) : (
+          <Panel glass className="auth-fallback">
+            <h1>Sign in to VeriLens AI</h1>
+            {auth.loading ? <LoadingState label="Checking session…" /> :
+              <p role="alert">{auth.authError ?? 'Live authentication is not configured for this environment.'}</p>}
+          </Panel>
+        )}
       </div>
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
-          {error}
-        </div>
-      )}
-      {info && (
-        <div role="status" className="rounded-lg border border-teal-200 bg-teal-50 p-3 text-sm text-teal-800">
-          {info}
-        </div>
-      )}
-
-      {appMode === 'demo' && (
-        <form onSubmit={(e) => void handleDemoSubmit(e)} className="space-y-4 border-b border-slate-200 pb-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-amber-800">
-            Explicit Demo Access (Development / Isolation Only)
-          </p>
-          <div>
-            <label htmlFor="demo-user-id" className="block text-sm font-medium text-slate-700">
-              Demo User ID
-            </label>
-            <input
-              id="demo-user-id"
-              type="text"
-              required
-              minLength={3}
-              value={demoUserId}
-              onChange={(e) => setDemoUserId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label htmlFor="demo-name" className="block text-sm font-medium text-slate-700">
-              Display Name
-            </label>
-            <input
-              id="demo-name"
-              type="text"
-              required
-              value={demoName}
-              onChange={(e) => setDemoName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-lg bg-navy-800 px-4 py-2 text-sm font-medium text-white hover:bg-navy-900 disabled:opacity-50"
-          >
-            {submitting ? 'Signing in...' : 'Sign in (Demo Mode)'}
-          </button>
-        </form>
-      )}
-
-      {supabaseConfigured ? (
-        <div className="space-y-4">
-          <div className="flex gap-2 border-b border-slate-200 text-xs font-medium">
-            {(['signin', 'register', 'reset'] as const).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setAuthTab(tab)}
-                className={`px-3 py-2 border-b-2 ${
-                  authTab === tab
-                    ? 'border-teal-600 text-teal-700'
-                    : 'border-transparent text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                {tab === 'signin' ? 'Sign In' : tab === 'register' ? 'Register' : 'Reset Password'}
-              </button>
-            ))}
-          </div>
-
-          <form onSubmit={(e) => void handleSupabaseSubmit(e)} className="space-y-3">
-            <div>
-              <label htmlFor="auth-email" className="block text-sm font-medium text-slate-700">
-                Email
-              </label>
-              <input
-                id="auth-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-            {authTab !== 'reset' && (
-              <div>
-                <label htmlFor="auth-password" className="block text-sm font-medium text-slate-700">
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
-            >
-              {submitting
-                ? 'Submitting...'
-                : authTab === 'signin'
-                  ? 'Sign in with Email'
-                  : authTab === 'register'
-                    ? 'Create Account'
-                    : 'Send Reset Link'}
-            </button>
-          </form>
-        </div>
-      ) : (
-        appMode === 'live' && (
-          <p className="text-sm text-rose-700">
-            Supabase client configuration (`VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`) is missing.
-          </p>
-        )
-      )}
-    </div>
+    </main>
   );
 }

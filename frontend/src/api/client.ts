@@ -107,35 +107,36 @@ export const apiClient = {
     return request<InvestigationListResponse>(`/api/v1/investigations${suffix}`, token);
   },
 
-  getInvestigation(token: string, id: string): Promise<InvestigationDetail> {
-    return request<InvestigationDetail>(`/api/v1/investigations/${id}`, token);
+  getInvestigation(token: string, id: string, signal?: AbortSignal): Promise<InvestigationDetail> {
+    return request<InvestigationDetail>(`/api/v1/investigations/${encodeURIComponent(id)}`, token, { signal });
   },
 
-  getEvents(token: string, id: string, afterSequence = 0): Promise<JobEventsListResponse> {
+  getEvents(token: string, id: string, afterSequence = 0, signal?: AbortSignal): Promise<JobEventsListResponse> {
     return request<JobEventsListResponse>(
-      `/api/v1/investigations/${id}/events?after_sequence=${afterSequence}`,
+      `/api/v1/investigations/${encodeURIComponent(id)}/events?after_sequence=${afterSequence}`,
       token,
+      { signal },
     );
   },
 
-  getClaims(token: string, id: string): Promise<ClaimWithVerdictResponse[]> {
-    return request<ClaimWithVerdictResponse[]>(`/api/v1/investigations/${id}/claims`, token);
+  getClaims(token: string, id: string, signal?: AbortSignal): Promise<ClaimWithVerdictResponse[]> {
+    return request<ClaimWithVerdictResponse[]>(`/api/v1/investigations/${encodeURIComponent(id)}/claims`, token, { signal });
   },
 
-  getEvidence(token: string, id: string): Promise<EvidenceRecord[]> {
-    return request<EvidenceRecord[]>(`/api/v1/investigations/${id}/evidence`, token);
+  getEvidence(token: string, id: string, signal?: AbortSignal): Promise<EvidenceRecord[]> {
+    return request<EvidenceRecord[]>(`/api/v1/investigations/${encodeURIComponent(id)}/evidence`, token, { signal });
   },
 
-  getTimeline(token: string, id: string): Promise<TimelineResponse> {
-    return request<TimelineResponse>(`/api/v1/investigations/${id}/timeline`, token);
+  getTimeline(token: string, id: string, signal?: AbortSignal): Promise<TimelineResponse> {
+    return request<TimelineResponse>(`/api/v1/investigations/${encodeURIComponent(id)}/timeline`, token, { signal });
   },
 
-  getImageAnalysis(token: string, id: string): Promise<ImageAssessment | null> {
-    return request<ImageAssessment | null>(`/api/v1/investigations/${id}/image`, token);
+  getImageAnalysis(token: string, id: string, signal?: AbortSignal): Promise<ImageAssessment | null> {
+    return request<ImageAssessment | null>(`/api/v1/investigations/${encodeURIComponent(id)}/image`, token, { signal });
   },
 
-  getReport(token: string, id: string): Promise<ReportSchema> {
-    return request<ReportSchema>(`/api/v1/investigations/${id}/report`, token);
+  getReport(token: string, id: string, signal?: AbortSignal): Promise<ReportSchema> {
+    return request<ReportSchema>(`/api/v1/investigations/${encodeURIComponent(id)}/report`, token, { signal });
   },
 
   submitReview(
@@ -143,15 +144,16 @@ export const apiClient = {
     id: string,
     clarification: string,
     action: 'provide_context' | 'approve_review' = 'provide_context',
+    signal?: AbortSignal,
   ): Promise<{ investigation_id: string; review_id: string; status: string; message: string }> {
-    return request(`/api/v1/investigations/${id}/review`, token, {
-      method: 'POST',
+    return request(`/api/v1/investigations/${encodeURIComponent(id)}/review`, token, {
+      method: 'POST', signal,
       body: JSON.stringify({ clarification, action }),
     });
   },
 
-  cancelInvestigation(token: string, id: string): Promise<{ status: string }> {
-    return request(`/api/v1/investigations/${id}/cancel`, token, { method: 'POST' });
+  cancelInvestigation(token: string, id: string, signal?: AbortSignal): Promise<{ status: string }> {
+    return request(`/api/v1/investigations/${encodeURIComponent(id)}/cancel`, token, { method: 'POST', signal });
   },
 
   deleteInvestigation(token: string, id: string): Promise<void> {
@@ -159,15 +161,16 @@ export const apiClient = {
   },
 
   getUploadPreviewUrl(uploadId: string): string {
-    return `${API_BASE}/api/v1/uploads/${uploadId}/content`;
+    return `${API_BASE}/api/v1/uploads/${encodeURIComponent(uploadId)}/content`;
   },
 
   getReportDownloadUrl(id: string, format: 'html' | 'pdf'): string {
-    return `${API_BASE}/api/v1/investigations/${id}/report/download?format=${format}`;
+    return `${API_BASE}/api/v1/investigations/${encodeURIComponent(id)}/report/download?format=${format}`;
   },
 
-  async fetchProtectedBlob(token: string, urlPath: string): Promise<Blob> {
+  async fetchProtectedBlob(token: string, urlPath: string, signal?: AbortSignal): Promise<Blob> {
     const resp = await fetch(urlPath, {
+      signal, redirect: 'error',
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!resp.ok) {

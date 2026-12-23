@@ -33,7 +33,7 @@ def build_chat_model(settings: Settings) -> ChatGroq | None:
             model=settings.llm_model,
             temperature=0.0,
             max_tokens=1500,
-            timeout=25.0,
+            timeout=settings.llm_timeout_seconds,
             max_retries=1,
         )
 

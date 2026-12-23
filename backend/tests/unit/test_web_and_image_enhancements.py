@@ -49,7 +49,7 @@ async def test_fetch_article_uses_tavily_fallback_on_403(
         lambda url, allow_demo_local=False: url,
     )
 
-    async def fake_fetch(url: str) -> Any:
+    async def fake_fetch(url: str, **_kwargs: Any) -> Any:
         return SimpleNamespace(
             requested_url=url,
             final_url=url,
@@ -65,7 +65,9 @@ async def test_fetch_article_uses_tavily_fallback_on_403(
         def __init__(self, api_key: str) -> None:
             self.api_key = api_key
 
-        def extract(self, urls: list[str], format: str = "text") -> dict[str, Any]:
+        def extract(
+            self, urls: list[str], format: str = "text", **_kwargs: Any
+        ) -> dict[str, Any]:
             return {
                 "results": [
                     {
@@ -218,6 +220,83 @@ def test_extract_pdf_article_from_reportlab_bytes() -> None:
     assert extracted["fetch_status"] == "ok"
     assert extracted["title"] == "Municipal Transit Report"
     assert "Standard adult bus fares remain $2.25." in extracted["text"]
+
+
+def test_extract_pdf_edge_cases_malformed_encrypted_empty_oversized() -> None:
+    from pypdf import PdfWriter
+
+    # 1. Malformed bytes
+    malformed = web_server._extract_pdf_article(b"not-a-pdf-at-all", "https://example.org/bad.pdf")
+    assert malformed["fetch_status"] == "empty"
+    assert malformed["text"] == ""
+
+    # 2. Empty valid PDF (blank page, no text)
+    empty_buf = io.BytesIO()
+    empty_writer = PdfWriter()
+    empty_writer.add_blank_page(width=200, height=200)
+    empty_writer.write(empty_buf)
+    empty_res = web_server._extract_pdf_article(empty_buf.getvalue(), "https://example.org/empty.pdf")
+    assert empty_res["fetch_status"] == "empty"
+    assert empty_res["text"] == ""
+
+    # 3. Encrypted PDF
+    enc_buf = io.BytesIO()
+    enc_writer = PdfWriter()
+    enc_writer.add_blank_page(width=200, height=200)
+    enc_writer.encrypt("secret-pw")
+    enc_writer.write(enc_buf)
+    enc_res = web_server._extract_pdf_article(enc_buf.getvalue(), "https://example.org/enc.pdf")
+    assert enc_res["fetch_status"] == "empty"
+    assert enc_res["text"] == ""
+
+    # 4. Oversized payload (> max_bytes)
+    oversized = b"%PDF-1.4\n" + (b"0" * 2048)
+    over_res = web_server._extract_pdf_article(
+        oversized, "https://example.org/big.pdf", max_bytes=1024
+    )
+    assert over_res["fetch_status"] == "empty"
+    assert over_res["text"] == ""
+
+
+def test_pdf_settings_defaults() -> None:
+    s = Settings(app_env="test", app_mode="demo")
+    assert s.pdf_max_bytes == 20 * 1024 * 1024
+    assert s.pdf_extract_timeout_seconds == 60.0
+    assert s.pdf_max_pages == 100
+    assert s.pdf_max_text_chars == 200_000
+
+
+@pytest.mark.asyncio
+async def test_safe_fetch_public_url_enforces_streaming_pdf_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+
+    import httpx
+    import respx
+
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
+    payload = b"%PDF-1.4\n" + (b"A" * 4096)
+    with respx.mock(assert_all_called=True) as router:
+        router.get("https://public.example/large.pdf").mock(
+            return_value=httpx.Response(
+                200,
+                headers={"Content-Type": "application/pdf"},
+                content=payload,
+            )
+        )
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            res = await safe_fetch_public_url(
+                "https://public.example/large.pdf", pdf_max_bytes=1024, client=client
+            )
+            assert res.truncated is True
+            assert len(res.raw_bytes) == 1024
 
 
 @pytest.mark.asyncio
