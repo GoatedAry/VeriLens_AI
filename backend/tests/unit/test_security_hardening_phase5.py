@@ -96,6 +96,9 @@ def test_jwt_production_requires_issuer_and_rejects_unexpected_alg() -> None:
         demo_auth_secret="prod-demo-secret-not-default-32bytes",
         mcp_internal_auth_secret="prod-mcp-secret-not-default-32bytes",
         supabase_jwt_secret="prod-supabase-hs256-secret-32bytes",
+        supabase_url="",
+        supabase_jwt_issuer="",
+        supabase_jwks_url="",
     )
     tok = jwt.encode({"sub": "u1", "exp": 4102444800}, cfg.supabase_jwt_secret, algorithm="HS256")
     with pytest.raises(AuthVerificationError, match="issuer"):

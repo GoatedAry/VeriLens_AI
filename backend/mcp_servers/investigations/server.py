@@ -30,10 +30,19 @@ from app.schemas.investigations import CreateInvestigationRequest
 from app.services.jobs import JobService
 from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result
-from mcp_servers.common.runner import build_http_app, run_mcp_cli
+from mcp_servers.common.runner import (
+    build_http_app,
+    build_transport_security_settings,
+    run_mcp_cli,
+)
 
 SERVER_NAME = "investigations"
-mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
+mcp = FastMCP(
+    name=SERVER_NAME,
+    stateless_http=True,
+    json_response=True,
+    transport_security=build_transport_security_settings("mcp-investigations:8105"),
+)
 
 
 @mcp.tool()

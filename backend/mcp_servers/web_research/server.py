@@ -28,10 +28,19 @@ from app.services.url_safety import (
 from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result, unavailable_result
 from mcp_servers.common.fixtures import FIXTURE_ARTICLES, search_fixture_articles
-from mcp_servers.common.runner import build_http_app, run_mcp_cli
+from mcp_servers.common.runner import (
+    build_http_app,
+    build_transport_security_settings,
+    run_mcp_cli,
+)
 
 SERVER_NAME = "web_research"
-mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
+mcp = FastMCP(
+    name=SERVER_NAME,
+    stateless_http=True,
+    json_response=True,
+    transport_security=build_transport_security_settings("mcp-web:8101"),
+)
 
 
 def _extract_html_article(html: str, final_url: str) -> dict[str, Any]:

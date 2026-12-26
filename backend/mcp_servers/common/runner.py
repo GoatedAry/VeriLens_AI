@@ -7,10 +7,23 @@ from typing import Any
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 
 from app.config import Settings, get_settings
 from mcp_servers.common.auth import ScopeAuthMiddleware
+
+_LOOPBACK_ALLOWED_HOSTS = ("127.0.0.1:*", "localhost:*", "[::1]:*")
+_LOOPBACK_ALLOWED_ORIGINS = ("http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*")
+
+
+def build_transport_security_settings(allowed_docker_host: str) -> TransportSecuritySettings:
+    """Allow an explicit Docker service host plus loopback dev hosts with DNS rebinding checks."""
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[allowed_docker_host, *_LOOPBACK_ALLOWED_HOSTS],
+        allowed_origins=list(_LOOPBACK_ALLOWED_ORIGINS),
+    )
 
 
 def build_http_app(

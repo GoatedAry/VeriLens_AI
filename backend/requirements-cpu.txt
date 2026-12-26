@@ -1,0 +1,5 @@
+# Linux x86_64 (Python 3.12) CPU-only PyTorch wheels verified in the Azure deployment.
+# Paired with requirements.lock in backend/Dockerfile (TORCH_VARIANT=cpu) so requirements.lock
+# remains unmodified for GPU/CUDA and cross-platform development.
+torch @ https://download-r2.pytorch.org/whl/cpu/torch-2.16.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=3fbb45061f100b1ecc181ae0f4cae84f485569b51b59d069dff1127e2afb199e
+torchvision @ https://download-r2.pytorch.org/whl/cpu/torchvision-0.29.2%2Bcpu-py3-none-manylinux_2_28_x86_64.whl#sha256=87631236a47be98ab21301e8cb4fc1cbb9325fe0aa7a022e18d2f894087b68c3

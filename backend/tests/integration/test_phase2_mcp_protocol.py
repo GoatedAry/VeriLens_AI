@@ -319,29 +319,30 @@ async def test_all_five_mcp_servers_protocol_and_scope_isolation(
 @pytest.mark.asyncio
 async def test_mcp_live_mode_missing_keys_explicit_unavailable(
     pg_test_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Ensure live mode returns explicit unavailable instead of falling back to demo fixtures."""
+    import mcp_servers.common.runner as mcp_runner
+    import mcp_servers.fact_check.server as fc_server
+    import mcp_servers.web_research.server as web_server
+
     live_settings = Settings(
         app_env="test",
         app_mode="live",
         database_url=pg_test_env["pg_url"],
         supabase_jwt_secret="live-hmac-secret-key-at-least-32-bytes-long",
+        supabase_url="",
+        supabase_jwt_issuer="",
+        supabase_jwks_url="",
         mcp_internal_auth_secret="test-mcp-secret-1234567890-extra-bytes",
+        groq_api_key="",
         tavily_api_key="",
         fact_check_api_key="",
     )
-    # Temporarily override settings via env for server tool handlers
-    import os
-
-    from app.config import get_settings
-
-    prev_mode = os.environ.get("APP_MODE")
-    prev_jwt = os.environ.get("SUPABASE_JWT_SECRET")
-    os.environ["APP_MODE"] = "live"
-    os.environ["SUPABASE_JWT_SECRET"] = live_settings.supabase_jwt_secret
-    from app.config import clear_settings_cache
-
-    clear_settings_cache()
+    # Isolate tool handlers and MCP auth middleware from any local .env credentials.
+    monkeypatch.setattr(web_server, "get_settings", lambda: live_settings)
+    monkeypatch.setattr(fc_server, "get_settings", lambda: live_settings)
+    monkeypatch.setattr(mcp_runner, "get_settings", lambda: live_settings)
 
     web_port = _free_port()
     fc_port = _free_port()
@@ -402,13 +403,3 @@ async def test_mcp_live_mode_missing_keys_explicit_unavailable(
         with contextlib.suppress(Exception):
             await asyncio.wait_for(task_w, timeout=5.0)
             await asyncio.wait_for(task_f, timeout=5.0)
-        if prev_mode is None:
-            os.environ.pop("APP_MODE", None)
-        else:
-            os.environ["APP_MODE"] = prev_mode
-        if prev_jwt is None:
-            os.environ.pop("SUPABASE_JWT_SECRET", None)
-        else:
-            os.environ["SUPABASE_JWT_SECRET"] = prev_jwt
-        clear_settings_cache()
-        _ = get_settings()

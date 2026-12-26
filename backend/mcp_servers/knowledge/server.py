@@ -19,11 +19,20 @@ from app.db import get_session_factory
 from app.models.entities import Evidence, Investigation, InvestigationJob, Source
 from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result
-from mcp_servers.common.runner import build_http_app, run_mcp_cli
+from mcp_servers.common.runner import (
+    build_http_app,
+    build_transport_security_settings,
+    run_mcp_cli,
+)
 
 SERVER_NAME = "knowledge"
 INDEX_REVISION = "verilens-chroma-v1"
-mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
+mcp = FastMCP(
+    name=SERVER_NAME,
+    stateless_http=True,
+    json_response=True,
+    transport_security=build_transport_security_settings("mcp-knowledge:8103"),
+)
 
 
 def _get_chroma_client(settings: Settings) -> chromadb.api.ClientAPI:

@@ -20,7 +20,11 @@ from app.services.storage import get_storage_backend
 from mcp_servers.common.auth import ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result, unavailable_result
 from mcp_servers.common.fixtures import FIXTURE_IMAGE_HASH_CORPUS
-from mcp_servers.common.runner import build_http_app, run_mcp_cli
+from mcp_servers.common.runner import (
+    build_http_app,
+    build_transport_security_settings,
+    run_mcp_cli,
+)
 
 SERVER_NAME = "image_forensics"
 SAFE_EXIF_KEYS = {
@@ -31,7 +35,12 @@ SAFE_EXIF_KEYS = {
     "DateTimeOriginal",
     "Orientation",
 }
-mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
+mcp = FastMCP(
+    name=SERVER_NAME,
+    stateless_http=True,
+    json_response=True,
+    transport_security=build_transport_security_settings("mcp-image:8104"),
+)
 
 
 def _load_scoped_image_bytes(image_id: str, actor_id: str) -> tuple[Upload, bytes]:

@@ -4,7 +4,7 @@ VeriLens AI is a full-stack, evidence-grounded misinformation investigation plat
 
 It accepts a text claim, public URL, or uploaded image, decomposes claims into verifiable units, retrieves and deduplicates evidence through isolated MCP tool boundaries, runs Natural Language Inference (NLI) and deterministic citation verification, pauses for human review when needed, and generates exportable HTML/PDF audit reports.
 
-> **Status note:** Local development, isolated demo end-to-end tests, and offline ML benchmarks pass. Live-provider verification (Supabase, Groq, Tavily, Google Fact Check), Docker/Nginx container execution, and third-party visual asset clearance remain open before public production release.
+> **Live deployment:** [https://verilens-ai.malaysiawest.cloudapp.azure.com](https://verilens-ai.malaysiawest.cloudapp.azure.com) (Azure Ubuntu 24.04, Docker Compose, CPU-only inference, Caddy HTTPS reverse proxy). All three supported investigation input modes (text claim, public article URL, uploaded image), report exports (JSON/HTML/PDF), and account management flows have been manually tested on the live deployment. Third-party visual asset clearance remains open before broad redistribution.
 
 ## Table of Contents
 
@@ -33,7 +33,11 @@ General-purpose LLM assistants often produce plausible-sounding fact-check verdi
 
 ## Solution and Key Capabilities
 
-- **Multi-modal investigation inputs:** Text claims, public article/PDF URLs, and uploaded images (JPEG/PNG/WebP with magic-byte and Pillow validation).
+- **Supported investigation input modes:**
+  - **Text claim:** Submit a written claim directly for decomposition, retrieval, NLI analysis, and verdict verification.
+  - **Public article URL:** Submit a public `http`/`https` article URL fetched through IP-pinned SSRF-safe HTTP extraction.
+  - **Uploaded image:** Upload a JPEG, PNG, or WebP image (magic-byte and Pillow validated, `<= 10 MB`, `<= 20 MP`) for metadata stripping, EasyOCR extraction, and claim verification.
+  - *Note:* **PDF file uploads are not supported** as an investigation input mode. **PDF report export is supported** alongside JSON and escaped HTML exports.
 - **Explicit abstention and evidence grounding:** Distinguishes `supported`, `contradicted`, `partially_supported`, `misleading_context`, and `insufficient_evidence` using DeBERTa NLI, relevance/confidence floors, and deterministic verifier checks.
 - **Persistent human-in-the-loop review:** Pauses via LangGraph `interrupt()` when claims are ambiguous or conflicting and resumes from PostgreSQL checkpoints (`AsyncPostgresSaver`) after analyst clarification.
 - **Protocol-real MCP tooling:** Five independently launchable FastMCP HTTP servers discovered and called via `langchain-mcp-adapters` with out-of-band HMAC-SHA256 scoping headers.
@@ -143,7 +147,7 @@ All models are **pretrained off-the-shelf weights** executed locally on CPU by d
 ## Technology Stack
 
 - **Frontend:** React 19, TypeScript 5.7, Vite 7, Tailwind CSS 3.4, React Router 7, Three.js / React Three Fiber / Drei, GSAP 3.15, Lenis, Lucide icons, Supabase JS SDK, Vitest + Testing Library.
-- **Backend:** Python 3.12 (locked in `backend/requirements.lock` via `uv`), FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, httpx/httpcore, ReportLab, Pillow, ImageHash, Trafilatura, PyJWT.
+- **Backend:** Python 3.12 (locked in `backend/requirements.lock` via `uv`, paired with `backend/requirements-cpu.txt` for CPU-only Docker builds), FastAPI, SQLAlchemy 2, Alembic, Pydantic v2, httpx/httpcore, ReportLab, Pillow, ImageHash, Trafilatura, PyJWT.
 - **AI / Agentic:** LangChain, LangGraph, `langgraph-checkpoint-postgres`, `mcp` (`FastMCP`), `langchain-mcp-adapters`, ChromaDB, SentenceTransformers, Transformers, PyTorch (CPU build), EasyOCR.
 - **Database & Storage:** PostgreSQL 16 (embedded `pgserver` for local dev without external Postgres; Supabase PostgreSQL in live deployments), local private disk or Supabase Storage.
 
@@ -267,9 +271,76 @@ CI configuration lives in `.github/workflows/ci.yml`.
 
 ## Deployment Architecture
 
-- **`docker-compose.yml`:** Defines `migrate`, five internal `mcp-*` services, `api`, `worker`, and `frontend` (`frontend/Dockerfile`, `frontend/nginx.conf` serving SPA fallback with CSP headers and `server_tokens off`).
-- **`render.yaml`:** Configures `verilens-api`, `verilens-worker-and-mcp` (sharing `DEMO_AUTH_SECRET` via `fromService` and running `CHROMA_PURGE_VIA_WORKER=true` on the API), and static frontend routing.
-- **Verification status:** Static YAML and Dockerfile/Nginx reviews pass. Live Docker builds, Nginx runtime checks, and Render cloud deployment have **not** been executed on the current Windows host (`docker` and `nginx` are not installed).
+### Live Azure Deployment
+
+- **URL:** [https://verilens-ai.malaysiawest.cloudapp.azure.com](https://verilens-ai.malaysiawest.cloudapp.azure.com)
+- **Infrastructure:** Ubuntu 24.04 VM (4 vCPUs, 16 GB RAM), CPU-only PyTorch inference, Docker Compose, and Caddy HTTPS reverse proxy terminating TLS and forwarding traffic to the SPA Nginx container (`frontend`).
+- **Private networking:** PostgreSQL (`postgres`), ChromaDB (`chroma`), `worker`, and all five MCP servers (`mcp-web:8101`, `mcp-factcheck:8102`, `mcp-knowledge:8103`, `mcp-image:8104`, `mcp-investigations:8105`) run strictly on the private `verilens_internal` Docker bridge network with no public ports exposed. `api` and `frontend` bind to `127.0.0.1` on the host.
+- **Automatic recovery:** All long-running services set `restart: unless-stopped`. The one-time `migrate` service (`alembic upgrade head`) sets `restart: "no"` so it exits cleanly after applying migrations.
+- **MCP transport security:** Each FastMCP server keeps DNS rebinding protection enabled and explicitly allows its own Docker hostname:port alongside loopback hosts (`127.0.0.1:*`, `localhost:*`, `[::1]:*`), plus mandatory out-of-band `X-Verilens-Scope` HMAC-SHA256 authentication.
+
+### CPU-Only Docker Build (GPU Compatible)
+
+`backend/Dockerfile` defaults to `TORCH_VARIANT=cpu`, installing the SHA-256 verified Linux `x86_64` CPU-only PyTorch and torchvision wheels from `backend/requirements-cpu.txt` together with `backend/requirements.lock` stripped of `torch`, `torchvision`, `triton`, `cuda-*`, and `nvidia-*`. This avoids downloading multi-gigabyte CUDA wheels on CPU servers while leaving `backend/requirements.lock` unmodified for local GPU/CUDA and cross-platform development.
+
+```bash
+# Default CPU-only production build (Linux x86_64, Python 3.12)
+docker compose build
+
+# Optional CUDA/GPU build using unmodified backend/requirements.lock
+docker compose build --build-arg TORCH_VARIANT=cuda
+```
+
+### Required Environment Variables
+
+Create a `.env` file alongside `docker-compose.yml` from `.env.example` (never commit real secrets):
+
+| Variable | Purpose |
+| --- | --- |
+| `APP_ENV` | `production` for deployed environments (`APP_MODE=demo` is rejected in production). |
+| `APP_MODE` | `live` for production deployments (`demo` for local fixtures only). |
+| `FRONTEND_ORIGIN` | Exact public frontend origin (e.g. `https://verilens-ai.malaysiawest.cloudapp.azure.com`); wildcards rejected in production. |
+| `POSTGRES_PASSWORD` | Password for the Compose PostgreSQL service and internal `DATABASE_URL`. |
+| `DEMO_AUTH_SECRET` | Strong random non-default secret (32+ bytes; validated at startup across all services even in live mode). |
+| `MCP_INTERNAL_AUTH_SECRET` | Strong random non-default secret (32+ bytes) used to sign `X-Verilens-Scope` headers. |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Public Supabase project URL and publishable/anon key (also passed to frontend build args). |
+| `SUPABASE_JWT_ISSUER`, `SUPABASE_JWKS_URL` (or `SUPABASE_JWT_SECRET`) | Supabase bearer JWT verification configuration for `APP_MODE=live`. |
+| `SUPABASE_SERVER_KEY`, `SUPABASE_STORAGE_BUCKET` | Required when `STORAGE_BACKEND=supabase` (optional when using private local Docker volume storage). |
+| `GROQ_API_KEY`, `TAVILY_API_KEY`, `FACT_CHECK_API_KEY` | External LLM, web search, and Google Fact Check API keys for live investigations. |
+
+### Docker Compose Startup and Shutdown
+
+```bash
+# Build and start all services (runs Alembic migrations automatically once)
+docker compose up -d --build
+
+# Check service status and logs
+docker compose ps
+docker compose logs -f api worker
+
+# Graceful shutdown while preserving databases, uploads, and model caches
+docker compose down
+```
+
+Do **not** pass `-v` to `docker compose down` in production unless you intentionally want to wipe all named volumes (databases, uploads, ChromaDB vectors, and cached ML weights).
+
+### Persistence & Non-Root Cache Directories
+
+The backend image runs as the unprivileged `verilens` user and pre-creates `/data/storage`, `/data/chroma`, `/data/hf_cache`, and `/data/easyocr` owned by `verilens:verilens`:
+
+| Docker Volume | Container Path | Purpose |
+| --- | --- | --- |
+| `pg_data` | `/var/lib/postgresql/data` | PostgreSQL database, job queue, audit records, and LangGraph checkpoints. |
+| `chroma_data` | `/data` (on `chroma`) | Persistent ChromaDB vector collections. |
+| `upload_data` | `/data/storage` | Private uploaded images (`api`, `worker`, `mcp-image`). |
+| `ml_cache` | `/data/hf_cache` | Cached Hugging Face models (`HF_HOME`) shared by `worker`, `mcp-knowledge`, and `mcp-image`. |
+| `easyocr_cache` | `/data/easyocr` | Cached EasyOCR weights (`EASYOCR_MODULE_PATH`) on `mcp-image`. |
+
+### Additional Deployment Files
+
+- **`docker-compose.yml`:** Defines `postgres`, `chroma`, `migrate`, five internal `mcp-*` services, `api`, `worker`, and `frontend` (`frontend/Dockerfile`, `frontend/nginx.conf` serving SPA fallback with CSP headers and `server_tokens off`).
+- **`render.yaml`:** Alternative Render blueprint configuring `verilens-api`, `verilens-worker-and-mcp` (sharing `DEMO_AUTH_SECRET` via `fromService` and running `CHROMA_PURGE_VIA_WORKER=true` on the API), and static frontend routing.
+- **Verification note:** Static config, MCP transport security, and dependency consistency checks run locally; live Docker builds and Render cloud deployments are not executed on the Windows host (`docker` and `nginx` are not installed locally). The Azure Docker Compose deployment itself has been manually verified end-to-end at the live URL above.
 
 ## Known Limitations
 

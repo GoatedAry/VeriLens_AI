@@ -17,10 +17,19 @@ from app.models.entities import FactCheckRecord
 from mcp_servers.common.auth import McpScope, ScopeAuthorizationError, get_verified_scope
 from mcp_servers.common.contracts import error_result, ok_result, unavailable_result
 from mcp_servers.common.fixtures import FIXTURE_FACT_CHECKS
-from mcp_servers.common.runner import build_http_app, run_mcp_cli
+from mcp_servers.common.runner import (
+    build_http_app,
+    build_transport_security_settings,
+    run_mcp_cli,
+)
 
 SERVER_NAME = "fact_check"
-mcp = FastMCP(name=SERVER_NAME, stateless_http=True, json_response=True)
+mcp = FastMCP(
+    name=SERVER_NAME,
+    stateless_http=True,
+    json_response=True,
+    transport_security=build_transport_security_settings("mcp-factcheck:8102"),
+)
 
 
 def _save_scoped_record(

@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: verilens
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-verilens-local-dev-pw}
@@ -17,6 +18,7 @@ services:
 
   chroma:
     image: chromadb/chroma:1.5.9
+    restart: unless-stopped
     volumes:
       - chroma_data:/data
     networks:
@@ -45,6 +47,7 @@ services:
   mcp-web:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "mcp_servers.web_research.server", "--host", "0.0.0.0", "--port", "8101"]
     env_file:
       - path: .env
@@ -64,6 +67,7 @@ services:
   mcp-factcheck:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "mcp_servers.fact_check.server", "--host", "0.0.0.0", "--port", "8102"]
     env_file:
       - path: .env
@@ -83,6 +87,7 @@ services:
   mcp-knowledge:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "mcp_servers.knowledge.server", "--host", "0.0.0.0", "--port", "8103"]
     env_file:
       - path: .env
@@ -109,6 +114,7 @@ services:
   mcp-image:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "mcp_servers.image_forensics.server", "--host", "0.0.0.0", "--port", "8104"]
     env_file:
       - path: .env
@@ -135,6 +141,7 @@ services:
   mcp-investigations:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "mcp_servers.investigations.server", "--host", "0.0.0.0", "--port", "8105"]
     env_file:
       - path: .env
@@ -154,6 +161,7 @@ services:
   api:
     build:
       context: ./backend
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
     env_file:
@@ -185,6 +193,7 @@ services:
   worker:
     build:
       context: ./backend
+    restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     env_file:
       - path: .env
@@ -230,6 +239,7 @@ services:
         VITE_APP_MODE: ${APP_MODE:-demo}
         VITE_SUPABASE_URL: ${SUPABASE_URL:-}
         VITE_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:-}
+    restart: unless-stopped
     ports:
       - "127.0.0.1:5173:8080"
     depends_on:
