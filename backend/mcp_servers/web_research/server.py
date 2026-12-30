@@ -103,7 +103,6 @@ MAX_PDF_PAGES = 100
 MAX_PDF_TEXT_CHARS = 200_000
 PDF_EXTRACT_TIMEOUT_SECONDS = 60.0
 PDF_MAX_CONCURRENT = 2
-_PDF_EXTRACT_SEMAPHORE = asyncio.Semaphore(PDF_MAX_CONCURRENT)
 _PDF_SEMAPHORES_BY_LOOP: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[int, asyncio.Semaphore]
 ] = weakref.WeakKeyDictionary()
