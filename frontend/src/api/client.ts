@@ -157,7 +157,7 @@ export const apiClient = {
   },
 
   deleteInvestigation(token: string, id: string): Promise<void> {
-    return request(`/api/v1/investigations/${id}`, token, { method: 'DELETE' });
+    return request(`/api/v1/investigations/${encodeURIComponent(id)}`, token, { method: 'DELETE' });
   },
 
   getUploadPreviewUrl(uploadId: string): string {
