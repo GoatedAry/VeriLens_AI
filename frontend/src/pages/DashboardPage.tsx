@@ -25,8 +25,11 @@ const inputLabels = { text: 'Text', url: 'URL', image: 'Image' };
 export function DashboardPage() {
   const { token } = useAuth();
   const [items, setItems] = useState<InvestigationSummary[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState<InvestigationStatus | ''>('');
@@ -34,25 +37,66 @@ export function DashboardPage() {
   const [search, setSearch] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
   const deleteLock = useRef(false);
+  const loadMoreLock = useRef(false);
+  const queryEpoch = useRef(0);
   const removed = useRef(new Set<string>());
 
   useEffect(() => {
     if (!token) return;
     let active = true;
+    const epoch = ++queryEpoch.current;
     setLoading(true);
     setListError(null);
+    setLoadMoreError(null);
+    setNextCursor(null);
 
     void apiClient.listInvestigations(token, { status, input_type: inputType })
-      .then(({ items }) => {
-        if (active) setItems(items.filter((item) => !removed.current.has(item.id)));
+      .then(({ items: fetched, next_cursor }) => {
+        if (active && queryEpoch.current === epoch) {
+          setItems(fetched.filter((item) => !removed.current.has(item.id)));
+          setNextCursor(next_cursor);
+        }
       })
       .catch((error: unknown) => {
-        if (active) setListError(error instanceof Error ? error.message : 'Failed to load investigations.');
+        if (active && queryEpoch.current === epoch) {
+          setListError(error instanceof Error ? error.message : 'Failed to load investigations.');
+        }
       })
-      .finally(() => { if (active) setLoading(false); });
+      .finally(() => {
+        if (active && queryEpoch.current === epoch) setLoading(false);
+      });
 
     return () => { active = false; };
   }, [token, status, inputType, retry]);
+
+  async function loadMore() {
+    if (!token || !nextCursor || loadMoreLock.current) return;
+    loadMoreLock.current = true;
+    const epoch = queryEpoch.current;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const { items: moreItems, next_cursor } = await apiClient.listInvestigations(token, {
+        status,
+        input_type: inputType,
+        cursor: nextCursor,
+      });
+      if (queryEpoch.current !== epoch) return;
+      setItems((current) => {
+        const seen = new Set(current.map((item) => item.id));
+        const fresh = moreItems.filter((item) => !removed.current.has(item.id) && !seen.has(item.id));
+        return [...current, ...fresh];
+      });
+      setNextCursor(next_cursor);
+    } catch (error) {
+      if (queryEpoch.current === epoch) {
+        setLoadMoreError(error instanceof Error ? error.message : 'Failed to load more investigations.');
+      }
+    } finally {
+      loadMoreLock.current = false;
+      if (queryEpoch.current === epoch) setLoadingMore(false);
+    }
+  }
 
   async function removeInvestigation(id: string) {
     if (!token || deleteLock.current) return;
@@ -129,32 +173,42 @@ export function DashboardPage() {
             </Button>}
           </Panel>
         ) : (
-          <ul className="space-y-2">
-            {visible.map((item) => {
-              const [label, tone] = statuses[item.status] ?? statuses.queued;
-              const to = '/investigations/' + item.id;
-              return (
-                <li key={item.id} className="vl-card">
-                  <div className="min-w-0">
-                    <div className="ws-row-meta">
-                      <Badge tone={tone}>{label}</Badge>
-                      <span className="ws-muted">{inputLabels[item.input_type]}</span>
-                      <span className="ws-muted">Stage: {item.stage}</span>
+          <>
+            <ul className="space-y-2">
+              {visible.map((item) => {
+                const [label, tone] = statuses[item.status] ?? statuses.queued;
+                const to = '/investigations/' + item.id;
+                return (
+                  <li key={item.id} className="vl-card">
+                    <div className="min-w-0">
+                      <div className="ws-row-meta">
+                        <Badge tone={tone}>{label}</Badge>
+                        <span className="ws-muted">{inputLabels[item.input_type]}</span>
+                        <span className="ws-muted">Stage: {item.stage}</span>
+                      </div>
+                      <Link to={to}>{item.input_preview || 'Investigation ' + item.id}</Link>
+                      <p className="ws-row-time">Created <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
                     </div>
-                    <Link to={to}>{item.input_preview || 'Investigation ' + item.id}</Link>
-                    <p className="ws-row-time">Created <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time></p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Link to={to} className="vl-button" data-variant="secondary">Open <ArrowUpRight size={15} aria-hidden="true" /></Link>
-                    <Button variant="danger" disabled={deleting !== null} aria-label={'Delete investigation ' + item.id}
-                      onClick={() => void removeInvestigation(item.id)}>
-                      <Trash2 size={16} aria-hidden="true" />{deleting === item.id ? 'Deleting…' : 'Delete'}
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+                    <div className="flex flex-wrap gap-2">
+                      <Link to={to} className="vl-button" data-variant="secondary">Open <ArrowUpRight size={15} aria-hidden="true" /></Link>
+                      <Button variant="danger" disabled={deleting !== null} aria-label={'Delete investigation ' + item.id}
+                        onClick={() => void removeInvestigation(item.id)}>
+                        <Trash2 size={16} aria-hidden="true" />{deleting === item.id ? 'Deleting…' : 'Delete'}
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {loadMoreError && <p role="alert" className="ws-alert">{loadMoreError}</p>}
+            {nextCursor && (
+              <div className="pt-2">
+                <Button variant="secondary" disabled={loadingMore} onClick={() => void loadMore()}>
+                  {loadingMore ? 'Loading more…' : 'Load more'}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </>
