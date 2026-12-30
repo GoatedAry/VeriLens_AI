@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import time
 import uuid
@@ -20,6 +21,30 @@ from app.api.v1.health import ready as root_ready
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+
+def _is_trusted_proxy_peer(host: str) -> bool:
+    """Return True when the direct TCP peer is a loopback or private proxy address."""
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip_obj.is_loopback or ip_obj.is_private
+
+
+def _resolve_client_ip(request: Request) -> str:
+    """Resolve client IP, honoring forwarded headers only from local/private reverse proxies."""
+    peer = request.client.host if request.client else "unknown"
+    if _is_trusted_proxy_peer(peer):
+        forwarded_for = request.headers.get("X-Forwarded-For", "")
+        if forwarded_for:
+            first_hop = forwarded_for.split(",", 1)[0].strip()
+            if first_hop:
+                return first_hop
+        real_ip = request.headers.get("X-Real-IP", "").strip()
+        if real_ip:
+            return real_ip
+    return peer
 
 
 class SlidingWindowRateLimiter:
@@ -81,7 +106,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "/api/v1/health",
             "/api/v1/ready",
         }:
-            client_ip = request.client.host if request.client else "unknown"
+            client_ip = _resolve_client_ip(request)
             # Key by client IP so rotating bogus Authorization headers cannot bypass limits.
             allowed, retry_after = limiter.allow(client_ip)
             if not allowed:
